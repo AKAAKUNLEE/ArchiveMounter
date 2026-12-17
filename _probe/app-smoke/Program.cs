@@ -213,7 +213,7 @@ namespace ArchiveMounter.AppSmoke
 
         private static void BundledEngineTests()
         {
-            Console.WriteLine("[4] 随包 7-Zip 同步");
+            Console.WriteLine("[4] 随包 7-Zip 定位");
 
             string root = Path.Combine(Path.GetTempPath(), "am-bundle-" + Guid.NewGuid().ToString("N"));
             string tools = Path.Combine(root, @"tools\7zip");
@@ -221,39 +221,40 @@ namespace ArchiveMounter.AppSmoke
             try
             {
                 // 没有引擎时返回 null（不抛异常）
-                Check(BundledEngine.SyncBundled(root) == null, "缺少 7z.exe 时返回 null");
+                Check(BundledEngine.LocateEngineRoot(root, root) == null, "缺少 7z.exe 时返回 null");
 
                 File.WriteAllText(Path.Combine(tools, "7z.exe"), "fake-exe");
                 File.WriteAllText(Path.Combine(tools, "7z.dll"), "fake-dll");
-                var got = BundledEngine.SyncBundled(root);
+                var got = BundledEngine.LocateEngineRoot(root, root);
                 Check(got != null, "存在 7z.exe 时返回路径", got);
-                Check(got != null && File.Exists(Path.Combine(AppContext.BaseDirectory, "7z.dll")),
-                    "7z.dll 已同步到程序目录");
+                Check(got == tools, "优先命中 tools\\7zip", got);
 
-                // 二次调用应为幂等（不抛异常、结果稳定）
-                var again = BundledEngine.SyncBundled(root);
-                Check(again == got, "重复同步结果稳定");
+                // 二次调用应为幂等（只定位、不复制）
+                Check(BundledEngine.LocateEngineRoot(root, root) == got, "重复定位结果稳定");
+                Check(!File.Exists(Path.Combine(root, "7z.exe")), "不再向程序目录复制引擎");
 
-                // 扁平布局兼容
+                // 扁平布局兼容：<app>\tools\7z.exe
                 string root2 = Path.Combine(Path.GetTempPath(), "am-bundle2-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(Path.Combine(root2, "tools"));
                 File.WriteAllText(Path.Combine(root2, @"tools\7z.exe"), "flat");
-                Check(BundledEngine.SyncBundled(root2) != null, "兼容 tools\\7z.exe 扁平布局");
+                Check(BundledEngine.LocateEngineRoot(null, root2) != null, "兼容 tools\\7z.exe 扁平布局");
                 try { Directory.Delete(root2, true); } catch { }
+
+                // 便携布局：数据目录下 toolchains\7zip（AM_DATA_DIR=<包根>\data）
+                string pack = Path.Combine(Path.GetTempPath(), "am-bundle3-" + Guid.NewGuid().ToString("N"));
+                string data = Path.Combine(pack, "data");
+                string appDir = Path.Combine(pack, "versions", "1.0.0");
+                string dataTools = Path.Combine(data, BundledEngine.ToolsDataRelative);
+                Directory.CreateDirectory(appDir);
+                Directory.CreateDirectory(dataTools);
+                File.WriteAllText(Path.Combine(dataTools, "7z.exe"), "portable-exe");
+                File.WriteAllText(Path.Combine(dataTools, "7z.dll"), "portable-dll");
+                Check(BundledEngine.LocateEngineRoot(data, appDir) == dataTools, "命中 data\\toolchains\\7zip");
+                try { Directory.Delete(pack, true); } catch { }
             }
             finally
             {
                 try { Directory.Delete(root, true); } catch { }
-                // 清掉测试写进程序目录的假引擎，避免影响真实运行
-                foreach (var n in new[] { "7z.exe", "7z.dll" })
-                {
-                    try
-                    {
-                        string p = Path.Combine(AppContext.BaseDirectory, n);
-                        if (File.Exists(p) && new FileInfo(p).Length < 32) File.Delete(p);
-                    }
-                    catch { }
-                }
             }
 
             // 文件关联能力自检（只读，不写注册表）

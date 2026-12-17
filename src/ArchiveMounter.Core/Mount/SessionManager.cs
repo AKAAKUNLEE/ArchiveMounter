@@ -91,7 +91,6 @@ namespace ArchiveMounter.Core.Mount
         }
 
         public event EventHandler<SessionState> StateChanged;
-        public event EventHandler<string> Warning;
 
         private SessionManager()
         {

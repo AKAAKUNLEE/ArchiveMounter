@@ -24,6 +24,7 @@ namespace ArchiveMounter.Core.Vfs
     /// 挂载点/选项通过 <see cref="DokanInstanceBuilder"/> 配置，Build 返回 <see cref="DokanInstance"/>，
     /// 卸载通过 <see cref="Dokan.RemoveMountPoint(string)"/> 打断 <see cref="DokanInstance.WaitForFileSystemClosed(uint)"/>。</para>
     /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static class DokanMounter
     {
         /// <summary>探测本机 Dokan 驱动是否可用（不抛出）。</summary>

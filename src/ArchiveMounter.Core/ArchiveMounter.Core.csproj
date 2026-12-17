@@ -7,6 +7,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>ArchiveMounter.Core</RootNamespace>
     <AssemblyName>ArchiveMounter.Core</AssemblyName>
+    <!-- Dokan 仅为 Windows 实现；命令行可单独构建本类库，显式声明平台避免 CA1416 误报 -->
+    <SupportedOSPlatform>windows</SupportedOSPlatform>
     <InvariantGlobalization>false</InvariantGlobalization>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <Version>1.0.0</Version>
