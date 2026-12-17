@@ -1,0 +1,3 @@
+#!/bin/sh
+powershell -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/post-commit.ps1" "$@"
+exit $?

@@ -1,0 +1,38 @@
+# Normalize line endings: commit LF, checkout per core.autocrlf
+* text=auto
+
+# Source
+*.cs        text diff=csharp
+*.xaml      text
+*.csproj    text
+*.slnx      text
+*.sln       text
+*.json      text
+*.ps1       text
+*.psm1      text
+*.psd1      text
+*.cmd       text eol=crlf
+*.bat       text eol=crlf
+*.vbs       text eol=crlf
+*.md        text
+*.yml       text
+*.yaml      text
+.editorconfig  text
+.gitignore     text
+.gitattributes text
+
+# Binary (no line-ending conversion)
+*.ico       binary
+*.png       binary
+*.jpg       binary
+*.exe       binary
+*.dll       binary
+*.pdb       binary
+*.zip       binary
+*.7z        binary
+*.ppk       binary
+
+# Archives are not diffable
+*.zip       -diff
+*.7z        -diff
+*.ppk       -diff

@@ -1,0 +1,69 @@
+﻿# ---------------------------------------------------------------------------
+# ArchiveMounter / .gitignore
+# 只纳入源码、脚本、文档、版本元数据；构建产物、便携产物、测试残留一律排除。
+# ---------------------------------------------------------------------------
+
+# 构建产物
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.dbmdl
+*.pdb
+*.nupkg
+*.snupkg
+
+# IDE / 编辑器
+.vs/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+.idea/
+*.DotSettings.user
+*~
+
+# 发布 / 分发 / 探测产物（本地专用）
+_dist/
+_probe/**/bin/
+_probe/**/obj/
+_probe/**/*.log
+_probe/**/*.txt
+_probe/**/*.exe
+_probe/**/*.dll
+0.7z
+*.7z
+*.zip
+*.rar
+*.tar
+*.gz
+
+# 便携包临时数据（若在仓库内运行过）
+versions/**/data/
+data/
+!data/.gitkeep
+*.log
+
+# 系统
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# 本地版本管理状态与临时文件
+.tmp/
+.tmp-*
+
+# 探测/调试用第三方包缓存
+_probe/nugetchk/pkg/
+_probe/tmp-p/
+_probe/**/out.txt
+_probe/**/err.txt
+_probe/**/se.txt
+

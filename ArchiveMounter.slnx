@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ArchiveMounter.Core/ArchiveMounter.Core.csproj" />
+    <Project Path="src/ArchiveMounter.App/ArchiveMounter.App.csproj" />
+  </Folder>
+</Solution>

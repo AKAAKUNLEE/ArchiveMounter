@@ -1,0 +1,275 @@
+<Window x:Class="ArchiveMounter.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ArchiveMounter" Height="720" Width="1180"
+        Icon="app.ico"
+        MinHeight="560" MinWidth="900"
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True"
+        Background="{StaticResource B.Bg.Base}"
+        FontFamily="{StaticResource F.Ui}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶部：标题 + 挂载状态 + 设置 -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="ArchiveMounter" Style="{StaticResource T.Title}" />
+                <TextBlock x:Name="SubtitleText" Text="把压缩包挂载成虚拟盘 · 改动隔离，卸载时回写"
+                           Style="{StaticResource T.Secondary}" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border x:Name="MountBadge" Style="{StaticResource Card}"
+                        Padding="14,10" Margin="0,0,10,0" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="MountDot" Width="8" Height="8" Fill="{StaticResource B.Ok}"
+                                 VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock x:Name="MountBadgeText" Text="—" FontSize="13" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="OpenDriveButton" Content="打开" Style="{StaticResource Btn.Ghost}"
+                                Margin="8,0,0,0" Click="OnOpenDrive" />
+                    </StackPanel>
+                </Border>
+                <Button x:Name="SettingsButton" Content="设置" Style="{StaticResource Btn.Ghost}"
+                        Height="34" Click="OnOpenSettings" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="380" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：归档库 -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="16,14,12,10">
+                        <TextBlock Text="归档库" Style="{StaticResource T.Subtitle}" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="AddButton" Content="添加" Style="{StaticResource Btn.Ghost}"
+                                    Click="OnAddArchive" />
+                            <Button x:Name="RemoveButton" Content="移除" Style="{StaticResource Btn.Ghost}"
+                                    Click="OnRemoveArchive" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ListBox x:Name="LibraryList" Grid.Row="1" Margin="8,0,8,8"
+                             Background="Transparent" BorderThickness="0"
+                             Foreground="{StaticResource B.Text.Primary}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="OnLibrarySelectionChanged"
+                             MouseDoubleClick="OnLibraryDoubleClick">
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="挂载" Click="OnContextMount" />
+                                <MenuItem Header="改动明细…" Click="OnContextChanges" />
+                                <MenuItem Header="备份与恢复…" Click="OnContextBackups" />
+                                <Separator />
+                                <MenuItem Header="在资源管理器中显示原包" Click="OnContextReveal" />
+                                <MenuItem Header="从归档库移除" Click="OnRemoveArchive" />
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="{x:Type ListBoxItem}">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,0,4" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                                            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="10,8">
+                                                <ContentPresenter />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background"
+                                                            Value="{StaticResource B.Bg.Raised}" />
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background"
+                                                            Value="{StaticResource B.Bg.Hover}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Background="{StaticResource B.Bg.Raised}"
+                                            CornerRadius="5" Padding="7,3" VerticalAlignment="Center"
+                                            Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding Format}" FontSize="10" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource B.Accent}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding DisplayName}" FontSize="13"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource T.Muted}" Margin="0,2,0,0">
+                                            <Run Text="{Binding SizeText}" />
+                                            <Run Text=" · " />
+                                            <Run Text="{Binding EntryText}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <Border Grid.Column="2" Background="#2A1F1A" CornerRadius="5" Padding="6,2"
+                                            VerticalAlignment="Center" Margin="8,0,0,0"
+                                            Visibility="{Binding PendingVisibility}">
+                                        <TextBlock Text="{Binding PendingText}" FontSize="10"
+                                                   Foreground="{StaticResource B.Warn}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock x:Name="EmptyHint" Grid.Row="1" Text="拖入压缩包，或点“添加”"
+                               Style="{StaticResource T.Muted}" HorizontalAlignment="Center"
+                               VerticalAlignment="Center" IsHitTestVisible="False" />
+
+                    <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource B.Line}"
+                            Padding="14,10">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="EngineText" Style="{StaticResource T.Muted}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="DokanText" Style="{StaticResource T.Muted}" Margin="12,0,0,0"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 右：会话面板 -->
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 会话头 -->
+                    <Grid Grid.Row="0" Margin="20,16,16,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock x:Name="SessionTitle" Text="未选择归档" Style="{StaticResource T.Subtitle}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="SessionMeta" Text="—" Style="{StaticResource T.Muted}"
+                                       Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ToggleButton x:Name="WriteToggle" Style="{StaticResource Toggle.Mode}"
+                                          Width="108" Height="26" Margin="0,0,10,0"
+                                          Checked="OnWriteToggleChanged" Unchecked="OnWriteToggleChanged"
+                                          ToolTip="可写模式：改动先落在本地改动区，卸载时回写原包" />
+                            <Button x:Name="MountButton" Content="挂载" Style="{StaticResource Btn.Primary}"
+                                    Width="92" Height="32" Click="OnMountClick" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 改动统计 + 操作 + 进度 -->
+                    <Border Grid.Row="1" Background="#16181C" BorderThickness="0,1,0,1"
+                            BorderBrush="{StaticResource B.Line}" Padding="20,12">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="ChangeSummary" Text="无待处理改动"
+                                               Style="{StaticResource T.Secondary}" />
+                                    <TextBlock x:Name="ChangeDetail" Text="" Style="{StaticResource T.Muted}"
+                                               Margin="0,3,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="ChangesButton" Content="改动明细" Style="{StaticResource Btn.Ghost}"
+                                            Height="30" Margin="0,0,8,0" Click="OnShowChanges" IsEnabled="False" />
+                                    <Button x:Name="BackupsButton" Content="备份" Style="{StaticResource Btn.Ghost}"
+                                            Height="30" Margin="0,0,8,0" Click="OnShowBackups" IsEnabled="False" />
+                                    <Button x:Name="FlushButton" Content="立即回写" Style="{StaticResource Btn.Base}"
+                                            Height="30" Click="OnFlushClick" IsEnabled="False" />
+                                    <Button x:Name="UnmountButton" Content="卸载" Style="{StaticResource Btn.Ghost}"
+                                            Height="30" Margin="8,0,0,0" Click="OnUnmountClick" IsEnabled="False" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid x:Name="ProgressPanel" Margin="0,10,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ProgressBar x:Name="FlushProgressBar" Style="{StaticResource Progress.Thin}"
+                                             VerticalAlignment="Center" Maximum="100" Value="0" />
+                                <TextBlock x:Name="FlushProgressText" Grid.Column="1" Style="{StaticResource T.Muted}"
+                                           Margin="10,0,0,0" VerticalAlignment="Center" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 日志 -->
+                    <Grid Grid.Row="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="20,12,16,6">
+                            <TextBlock Text="运行日志" Style="{StaticResource T.Muted}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="打开日志目录" Style="{StaticResource Btn.Ghost}" Click="OnOpenLogDir" />
+                                <Button Content="清空" Style="{StaticResource Btn.Ghost}" Click="OnClearLog" />
+                            </StackPanel>
+                        </Grid>
+                        <ScrollViewer x:Name="LogScroll" Grid.Row="1" Margin="12,0,12,12"
+                                      VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="LogList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" Style="{StaticResource T.Mono}"
+                                                   TextWrapping="Wrap" Margin="8,1" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="PathText" Grid.Column="0" Style="{StaticResource T.Mono}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="StatusRight" Grid.Column="1" Style="{StaticResource T.Muted}"
+                       Margin="12,0,0,0" VerticalAlignment="Center" />
+        </Grid>
+    </Grid>
+</Window>

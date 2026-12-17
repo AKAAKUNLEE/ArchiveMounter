@@ -1,0 +1,87 @@
+﻿name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  build:
+    name: 构建与冒烟测试
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: 还原依赖
+        run: dotnet restore ArchiveMounter.slnx
+
+      - name: 编译（Release）
+        run: dotnet build ArchiveMounter.slnx -c Release --no-restore -warnaserror
+
+      - name: 核心冒烟测试
+        shell: pwsh
+        run: |
+          dotnet run -c Release --project _probe/mount-smoke --no-build
+        continue-on-error: false
+
+      - name: 应用层冒烟测试
+        shell: pwsh
+        run: |
+          dotnet run -c Release --project _probe/app-smoke --no-build
+        continue-on-error: false
+
+      - name: 校验提交信息规范
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $base = "${{ github.event.pull_request.base.sha }}"
+          $range = "$base..${{ github.event.pull_request.head.sha }}"
+          $pattern = '^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|break)(\([^)]+\))?!?: .+'
+          $bad = @()
+          foreach ($line in (git log $range --pretty=format:'%h|%s')) {
+            if (-not $line) { continue }
+            $p = $line -split '\|', 2
+            if ($p[1] -notmatch $pattern -and $p[1] -notmatch '^(Merge|Revert)') {
+              $bad += $p[0] + ' ' + $p[1]
+            }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Error ("提交信息不符合规范：`n" + ($bad -join "`n"))
+          } else {
+            Write-Host '所有提交信息符合 Conventional Commits 规范。'
+          }
+
+      - name: 版本一致性检查
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.json -Raw | ConvertFrom-Json)
+          $expected = "$($v.major).$($v.minor).$($v.patch)"
+          if ($v.version -ne $expected) {
+            Write-Error "version.json 版本号不一致：version=$($v.version) 期望=$expected"
+          }
+          $csproj = Get-Content src/ArchiveMounter.App/ArchiveMounter.App.csproj -Raw
+          if ($csproj -notmatch "<Version>$([regex]::Escape($expected))</Version>") {
+            Write-Error "App.csproj 的 Version 与 version.json 不一致（期望 $expected）"
+          }
+          Write-Host "版本一致：v$expected"

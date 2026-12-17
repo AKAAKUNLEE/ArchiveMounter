@@ -1,0 +1,11 @@
+﻿{
+    "$comment":  "版本真源。major/minor/patch 由 tools/version.ps1 维护；commitsSinceRelease 为距上次发版的小改动次数，每达到 releaseEvery 次自动发版。",
+    "version":  "1.0.0",
+    "major":  1,
+    "minor":  0,
+    "patch":  0,
+    "releaseEvery":  5,
+    "commitsSinceRelease":  0,
+    "lastReleaseTag":  "",
+    "lastReleaseAt":  ""
+}
