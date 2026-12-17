@@ -1,4 +1,3 @@
-
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -8,6 +7,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>ArchiveMounter.Smoke</AssemblyName>
     <RootNamespace>ArchiveMounter.Smoke</RootNamespace>
+    <!-- covers Dokan adapter; windows only, declare platform to satisfy CA1416 -->
+    <SupportedOSPlatform>windows</SupportedOSPlatform>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>

@@ -1,6 +1,12 @@
 <Solution>
+
   <Folder Name="/src/">
     <Project Path="src/ArchiveMounter.Core/ArchiveMounter.Core.csproj" />
     <Project Path="src/ArchiveMounter.App/ArchiveMounter.App.csproj" />
+  </Folder>
+
+  <Folder Name="/_probe/">
+    <Project Path="_probe/mount-smoke/Smoke.csproj" />
+    <Project Path="_probe/app-smoke/AppSmoke.csproj" />
   </Folder>
 </Solution>
