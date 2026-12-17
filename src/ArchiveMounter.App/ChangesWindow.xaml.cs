@@ -19,6 +19,12 @@ namespace ArchiveMounter.App
         /// <summary>用户请求丢弃全部改动。</summary>
         public bool DiscardRequested { get; private set; }
 
+        /// <summary>导出对话框的默认扩展名（由主窗口按「实际可写出格式」给出，如 .iso / .7z）。</summary>
+        public string ExportExtension { get; set; }
+
+        /// <summary>导出对话框的默认文件名（不含扩展名），一般取原包名。</summary>
+        public string ExportBaseName { get; set; }
+
         public ChangesWindow()
         {
             InitializeComponent();
@@ -51,11 +57,22 @@ namespace ArchiveMounter.App
 
         private void OnExport(object sender, RoutedEventArgs e)
         {
+            string ext = string.IsNullOrEmpty(ExportExtension) ? ".7z" : ExportExtension;
+            string filter;
+            switch (ext.ToLowerInvariant())
+            {
+                case ".iso": filter = "ISO 映像|*.iso|7z 压缩包|*.7z|Zip 压缩包|*.zip"; break;
+                case ".zip": filter = "Zip 压缩包|*.zip|7z 压缩包|*.7z"; break;
+                default: filter = "7z 压缩包|*.7z|Zip 压缩包|*.zip|ISO 映像|*.iso"; break;
+            }
+            string baseName = string.IsNullOrWhiteSpace(ExportBaseName) ? "export" : ExportBaseName;
             var dlg = new Microsoft.Win32.SaveFileDialog
             {
                 Title = "把改动导出为新压缩包",
-                Filter = "7z 压缩包|*.7z|Zip 压缩包|*.zip",
-                FileName = "export.7z",
+                Filter = filter,
+                DefaultExt = ext,
+                AddExtension = true,
+                FileName = baseName + ext,
                 OverwritePrompt = true
             };
             if (dlg.ShowDialog(this) != true) return;

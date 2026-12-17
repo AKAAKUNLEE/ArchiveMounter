@@ -160,8 +160,12 @@ namespace ArchiveMounter.App.Services
             th.Start();
             _mountTask = tcs.Task;
 
-            CanWriteBack = true;
-            WriteBackReason = null;
+            // 格式能力在工作区/卸载前就告知 UI：ISO/RAR 无法原地回写，
+            // 必须走「记录改动 + 导出新包」，不能等卸载后才报错。
+            string wbReason;
+            CanWriteBack = session.Flush.CanWriteBack(out wbReason);
+            WriteBackReason = wbReason;
+            if (!CanWriteBack) Report("该格式不支持原地回写，改动将通过「导出新包」落地: " + wbReason);
 
             if (settings != null && settings.AutoOpenOnMount) OpenInExplorer(letter.Value);
             return letter.Value;
@@ -238,7 +242,6 @@ namespace ArchiveMounter.App.Services
                 try { session.Flush.Progress -= OnFlushProgress; } catch { }
                 session.MarkUnmounted();
                 DriveLetter = '\0';
-                Session = null;
                 Operations = null;
                 _mountTask = null;
                 _autoFlusher = null;
@@ -248,10 +251,55 @@ namespace ArchiveMounter.App.Services
                 if (h != null) { try { h(this, EventArgs.Empty); } catch { } }
             }
 
+            // 会话交还给调用方做善后（导出/丢弃），最后再释放；
+            // 降级场景的「导出新包」要直接复用这个会话的 overlay 与 journal。
+            Session = null;
+            LastUnmountResult = result;
+            PendingSession = result == null || result.Success ? null : session;
+            if (PendingSession == null) { try { session.Dispose(); } catch { } }
+
             Report(result != null && result.Success
                 ? "已卸载 · " + (result.NothingToDo ? "无改动" : "回写 " + result.FlushedChanges + " 项")
                 : "已卸载 · 回写未完成: " + (result == null ? "未知" : result.Message));
             return result;
+        }
+
+        /// <summary>最近一次卸载的回写结果（降级/失败时用于补救提示）。</summary>
+        public FlushResult LastUnmountResult { get; private set; }
+
+        /// <summary>卸载后遗留的会话（改动待导出/丢弃）；为 null 表示已彻底收尾。</summary>
+        public SessionManager PendingSession { get; private set; }
+
+        /// <summary>卸载后对仍未落地的改动执行「导出新包」并结束遗留会话。</summary>
+        public async Task<FlushResult> ExportPendingAsync(string targetArchive, CancellationToken ct = default)
+        {
+            var session = PendingSession;
+            if (session == null) return new FlushResult { Success = false, Message = "没有待导出的改动" };
+            var r = await session.Flush.ExportAsync(targetArchive, ct).ConfigureAwait(true);
+            if (r != null && r.Success) ClosePendingSession();
+            return r;
+        }
+
+        /// <summary>丢弃遗留会话的改动并释放会话。</summary>
+        public int DiscardPending()
+        {
+            var session = PendingSession;
+            if (session == null) return 0;
+            int n = session.FileSystem.Journal.PendingWriteBack().Count;
+            session.FileSystem.Journal.Clear();
+            session.FileSystem.Overlay.ClearAll();
+            ClosePendingSession();
+            return n;
+        }
+
+        /// <summary>释放遗留会话（不触碰原包）。</summary>
+        public void ClosePendingSession()
+        {
+            var session = PendingSession;
+            PendingSession = null;
+            LastUnmountResult = null;
+            if (session == null) return;
+            try { session.Dispose(); } catch { }
         }
 
         /// <summary>回写待处理改动（挂载中，不卸载）。</summary>
@@ -286,6 +334,7 @@ namespace ArchiveMounter.App.Services
             try { if (_cts != null) _cts.Cancel(); } catch { }
             try { if (_cts != null) _cts.Dispose(); } catch { }
             try { if (Session != null) Session.Dispose(); } catch { }
+            try { if (PendingSession != null) PendingSession.Dispose(); } catch { }
         }
     }
 }

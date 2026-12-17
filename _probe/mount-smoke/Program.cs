@@ -417,6 +417,65 @@ namespace ArchiveMounter.Smoke
                 "会话目录名使用路径稳定哈希");
             session.Dispose();
 
+            // ---------- 12.5 只读格式降级：识别 + 导出新包 ----------
+            Console.WriteLine("[12.5] 只读容器降级导出");
+            // 7-Zip 26.06 的 Iso/Udf 只有读取 handler（`a -tiso`/`a -tudf` 均报「尚未实现」），
+            // 测试无法用 7z 现造 ISO。这里用只读 zip 样本验证同一套降级/导出管线，
+            // 并直接断言 ISO/RAR 的格式能力判定（不依赖样本文件）。
+            Check(ArchiveFormats.Detect("fake.iso") == ArchiveFormatKind.Iso, "ISO 扩展名识别",
+                ArchiveFormats.Detect("fake.iso").ToString());
+            Check(!ArchiveFormats.CanUpdateInPlace(ArchiveFormatKind.Iso), "ISO 判定不可原地回写");
+            Check(!ArchiveFormats.CanUpdateInPlace(ArchiveFormatKind.Rar), "RAR 判定不可原地回写");
+
+            string roZip = Path.Combine(root, "readonly.zip");
+            File.Copy(rwZip, roZip, true);
+            var sRo = await SessionManager.OpenAsync(roZip, dataRoot, sessionsDir, engine, settings, OpenChoice.LoadWithChanges);
+            Check(sRo.Flush.CanWriteBack(out string roReason) || !string.IsNullOrEmpty(roReason),
+                "只读会话能力查询有结论", roReason ?? "(可写)");
+            Check(sRo.Flush.SuggestedExportExtension == ".zip", "zip 导出建议沿用 .zip",
+                sRo.Flush.SuggestedExportExtension);
+            string suggested = sRo.Flush.SuggestExportPath();
+            Check(suggested.EndsWith("-已改动.zip", StringComparison.OrdinalIgnoreCase) &&
+                  Path.GetDirectoryName(suggested) == Path.GetDirectoryName(roZip),
+                "导出建议路径为同目录 -已改动.zip", suggested);
+
+            sRo.FileSystem.Writable = true;
+            sRo.FileSystem.WriteAllBytes("docs\\exp-new.txt", Encoding.UTF8.GetBytes("exp-new"));
+            sRo.FileSystem.WriteAllBytes("docs\\readme.md", Encoding.UTF8.GetBytes("exp-modified"));
+            // 样本来自上面已回写过的 rwZip：deep.txt 已被删除，改删确定存在的重命名产物
+            string victim = "keep\\moved.txt";
+            Check(sRo.FileSystem.Exists(victim), "只读样本含待删除条目", victim);
+            sRo.FileSystem.Delete(victim, false);
+            Check(!sRo.FileSystem.Exists(victim), "删除标记在只读样本中生效");
+            sRo.FileSystem.Writable = false;
+
+            string expOut = Path.Combine(root, "exported.zip");
+            // 显式要求导出为不可写格式必须被拒绝，不能产出假包。
+            var badExp = await sRo.Flush.ExportAsync(Path.Combine(root, "exported-bad.iso"));
+            Check(badExp != null && !badExp.Success, "拒绝导出为 7z 不可写格式",
+                badExp == null ? "无结果" : badExp.Message);
+            Check(!File.Exists(Path.Combine(root, "exported-bad.iso")), "拒绝后不留下假产物");
+
+            var exp = await sRo.Flush.ExportAsync(expOut);
+            Check(exp != null && exp.Success, "导出新包成功", exp == null ? "无结果" : exp.Message);
+            Check(File.Exists(expOut), "导出产物已落盘", expOut);
+
+            var expList = await engine.ListWithResultAsync(expOut, null);
+            Check(expList.Success, "导出包可被 7z 读取", expList.Message);
+            var expNames = SevenZipEngine.ParseSlt(expList.StdOut).Select(e => e.InsidePath.Replace('/', '\\')).ToList();
+            Check(expNames.Any(n => n.EndsWith("exp-new.txt", StringComparison.OrdinalIgnoreCase)), "导出包含新增条目",
+                string.Join(",", expNames.Take(5)));
+            Check(!expNames.Any(n => n.EndsWith("moved.txt", StringComparison.OrdinalIgnoreCase)),
+                "导出已移除删除条目", string.Join(",", expNames.Take(8)));
+            Check(sRo.FileSystem.Journal.EffectiveCount == 0, "导出成功后改动区已清空",
+                sRo.FileSystem.Journal.EffectiveCount.ToString());
+            // 原包保持不动
+            var origList = await engine.ListWithResultAsync(roZip, null);
+            Check(origList.Success && !SevenZipEngine.ParseSlt(origList.StdOut)
+                    .Any(e => e.InsidePath.EndsWith("exp-new.txt", StringComparison.OrdinalIgnoreCase)),
+                "原包未被改动");
+            sRo.Dispose();
+
             var s2 = await SessionManager.OpenAsync(rwZip, dataRoot, sessionsDir, engine, settings, OpenChoice.LoadOriginal);
             Check(!s2.FileSystem.Exists("docs\\again.txt"), "选择加载原始：改动不生效");
             Check(s2.UnparkChanges(), "可选择恢复暂存的改动");

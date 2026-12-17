@@ -58,8 +58,17 @@ namespace ArchiveMounter.Core.Writeback
         public BackupRecord Backup { get; set; }
         /// <summary>回写失败且回滚成功；归档已恢复为回写前状态。</summary>
         public bool RolledBack { get; set; }
-        /// <summary>不可原地写的格式（RAR 等）被调用方降级；此处给出说明。</summary>
+        /// <summary>不可原地写的格式（RAR/ISO 等）被调用方降级；此处给出说明。</summary>
         public string DegradedReason { get; set; }
+
+        /// <summary>本次未成功但改动仍完整保留在改动区，可通过 <see cref="FlushCoordinator.ExportAsync"/> 补救。</summary>
+        public bool Exportable { get; set; }
+
+        /// <summary>降级导出的建议落点（原包旁边，带上原格式扩展名）。</summary>
+        public string SuggestedExportPath { get; set; }
+
+        /// <summary>是否属于「格式本身不可原地写」导致的降级（而非备份/校验等硬失败）。</summary>
+        public bool Degraded { get { return !string.IsNullOrEmpty(DegradedReason); } }
     }
 
     /// <summary>
@@ -131,6 +140,78 @@ namespace ArchiveMounter.Core.Writeback
         }
 
         /// <summary>
+        /// 不可原地写时给用户一个开箱可用的导出建议：沿用原扩展名（ISO→ISO、RAR→RAR），
+        /// 仅对 7z/zip 之外且 7z 不能打包的格式退化到 7z。
+        /// </summary>
+        public string SuggestExportPath()
+        {
+            string dir = Path.GetDirectoryName(ArchivePath);
+            if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
+            string baseName = Path.GetFileNameWithoutExtension(ArchivePath);
+            string ext = SuggestedExportExtension;
+            string candidate = Path.Combine(dir, baseName + "-已改动" + ext);
+            if (!File.Exists(candidate)) return candidate;
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            return Path.Combine(dir, baseName + "-已改动-" + stamp + ext);
+        }
+
+        /// <summary>
+        /// 导出建议扩展名：只有 zip / 7z 能被 7-Zip 真正写出（`7z i` 中 Iso/Udf/Rar 均无写入器，
+        /// 实测 `a -tiso` 报「尚未实现」）。所以 ISO/RAR 一律退化为 .7z——产物可被本程序再次挂载，
+        /// 不会出现「名字是 .iso、内容是 7z」的假包。
+        /// </summary>
+        public string SuggestedExportExtension
+        {
+            get
+            {
+                switch (ArchiveFormats.Detect(ArchivePath))
+                {
+                    case ArchiveFormatKind.Zip: return ".zip";
+                    default: return ".7z";
+                }
+            }
+        }
+
+        /// <summary>目标格式是否可由 7z 直接写出（zip / 7z）。</summary>
+        private static bool CanCreate(ArchiveFormatKind kind)
+        {
+            return kind == ArchiveFormatKind.Zip || kind == ArchiveFormatKind.SevenZip;
+        }
+
+        /// <summary>
+        /// 把所有改动标记为已落地：journal 打 Flushed，按改动类型清 overlay 实体 / whiteout，
+        /// 最后 Compact 掉已落地的记录。回写成功与导出成功共用，避免两处实现漂移。
+        /// </summary>
+        private void SettleChanges(IList<ChangeRecord> pending)
+        {
+            Journal.MarkFlushed(pending);
+            foreach (var r in pending)
+            {
+                try
+                {
+                    if (r.Kind == ChangeKind.Rename)
+                    {
+                        Overlay.RemovePhysical(r.Target);
+                        Journal.RemoveWhiteout(r.Path);
+                    }
+                    else if (r.Kind == ChangeKind.Delete)
+                    {
+                        Journal.RemoveWhiteout(r.Path);
+                    }
+                    else
+                    {
+                        Overlay.RemovePhysical(r.Path);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    FileLog.Warn("清理已回写改动失败: " + ex.Message);
+                }
+            }
+            Journal.Compact(Overlay);
+        }
+
+        /// <summary>
         /// 执行一次回写。records 为空时自动取 journal 中的待回写集合。
         /// </summary>
         public async Task<FlushResult> FlushAsync(IEnumerable<ChangeRecord> records = null, CancellationToken ct = default)
@@ -172,6 +253,8 @@ namespace ArchiveMounter.Core.Writeback
                 {
                     result.Message = reason;
                     result.DegradedReason = reason;
+                    result.Exportable = true;
+                    result.SuggestedExportPath = SuggestExportPath();
                     Report(FlushStage.Failed, 0, pending.Count, 0, 0, reason);
                     FileLog.Warn("回写降级：" + reason);
                     return result;
@@ -233,7 +316,7 @@ namespace ArchiveMounter.Core.Writeback
                 {
                     string msg = "改动区缺少 " + missingOverlay.Count + " 个文件内容，已跳过: " + string.Join(", ", missingOverlay.Take(3));
                     FileLog.Warn(msg);
-                    if (overwrite.Count == 0 && deletes.Count == 0)
+                    if (overwrite.Count == 0 && deletes.Count == 0 && mkdirs.Count == 0)
                     {
                         result.Message = msg;
                         Report(FlushStage.Failed, 0, pending.Count, 0, 0, msg);
@@ -381,31 +464,7 @@ namespace ArchiveMounter.Core.Writeback
                 }
 
                 // ---------- 6. 成功收尾 ----------
-                Journal.MarkFlushed(pending);
-                foreach (var r in pending)
-                {
-                    try
-                    {
-                        if (r.Kind == ChangeKind.Rename)
-                        {
-                            Overlay.RemovePhysical(r.Target);
-                            Journal.RemoveWhiteout(r.Path);
-                        }
-                        else if (r.Kind == ChangeKind.Delete)
-                        {
-                            Journal.RemoveWhiteout(r.Path);
-                        }
-                        else
-                        {
-                            Overlay.RemovePhysical(r.Path);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        FileLog.Warn("清理已回写改动失败: " + ex.Message);
-                    }
-                }
-                Journal.Compact(Overlay);
+                SettleChanges(pending);
 
                 result.Success = true;
                 result.FlushedChanges = pending.Count;
@@ -509,38 +568,73 @@ namespace ArchiveMounter.Core.Writeback
                             }
                             catch (Exception ex) { FileLog.Warn("导出重命名失败 " + r.Path + ": " + ex.Message); }
                         }
+                        else if (r.Kind == ChangeKind.MkDir)
+                        {
+                            try
+                            {
+                                Directory.CreateDirectory(PathUtil.ToLocal(contentDir, r.Path, true));
+                                applied++;
+                            }
+                            catch (Exception ex) { FileLog.Warn("导出建目录失败 " + r.Path + ": " + ex.Message); }
+                        }
                         else
                         {
                             try
                             {
+                                // 改动区缺实体（历史上的 FileFlushed 记录等）时不能算作已合并：
+                                // 宁可少计，也不能让 SettleChanges 把一条没导出的改动当成已落地。
+                                string src = Overlay.LocalPathFor(PathUtil.Normalize(r.Path));
+                                if (!File.Exists(src)) { FileLog.Warn("导出跳过（改动区无实体）: " + r.Path); continue; }
                                 string dst = PathUtil.ToLocal(contentDir, r.Path, true);
-                                await CopyFileAsync(Overlay.LocalPathFor(PathUtil.Normalize(r.Path)), dst, ct).ConfigureAwait(false);
+                                await CopyFileAsync(src, dst, ct).ConfigureAwait(false);
                                 applied++;
                             }
                             catch (Exception ex) { FileLog.Warn("导出覆盖失败 " + r.Path + ": " + ex.Message); }
                         }
                     }
 
-                    // 默认按目标扩展名选格式：.7z → 7z，其它走 zip
-                    bool is7z = targetArchive.EndsWith(".7z", StringComparison.OrdinalIgnoreCase);
-                    bool isZip = targetArchive.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
-                    if (!is7z && !isZip) isZip = true;
-
-                    if (isZip)
+                    // ISO / RAR 都没有写入器（`7z i` 里 Iso/Udf/Rar 均无写标志，实测 `a -tiso`
+                    // 报「尚未实现」），必须显式拒绝——否则会得到一个「名字是 .iso、内容是 7z」
+                    // 的假包，既挂不上也打不开，比导出失败更糟。
+                    var targetKind = ArchiveFormats.Detect(targetArchive);
+                    if (!CanCreate(targetKind))
                     {
-                        if (File.Exists(targetArchive)) File.Delete(targetArchive);
+                        result.Success = false;
+                        result.Message = "7-Zip 无法写出 " + ArchiveFormats.Describe(targetKind) +
+                                         "，请改用 .7z 或 .zip 作为导出目标";
+                        Report(FlushStage.Failed, 0, applied, 0, 0, result.Message);
+                        return result;
+                    }
+
+                    if (File.Exists(targetArchive)) File.Delete(targetArchive);
+
+                    if (targetKind == ArchiveFormatKind.Zip)
+                    {
                         ZipFile.CreateFromDirectory(contentDir, targetArchive, CompressionLevel.Optimal, false);
                     }
                     else
                     {
-                        var r = await Engine.RunAsync("a -y -bd " + SevenZipEngine.Q(targetArchive) + " " +
-                                                      SevenZipEngine.Q(Path.Combine(contentDir, "*"))).ConfigureAwait(false);
-                        if (!r.Success) throw new IOException("打包 7z 失败: " + r.Message);
+                        string args = "a -y -bd -t7z " + SevenZipEngine.Q(targetArchive) + " " +
+                                      SevenZipEngine.Q(Path.Combine(contentDir, "*"));
+                        var r = await Engine.RunAsync(args, ct).ConfigureAwait(false);
+                        if (!r.Success || !File.Exists(targetArchive))
+                        {
+                            try { if (File.Exists(targetArchive)) File.Delete(targetArchive); } catch { }
+                            throw new IOException("打包 7z 失败: " + r.Message);
+                        }
                     }
 
                     result.Success = true;
                     result.FlushedChanges = applied;
                     result.Elapsed = sw.Elapsed;
+                    // 导出成功立即使原会话内的改动失效：走 journal 官方的“已回写”收尾，
+                    // 否则用户会反复看到同一批改动、重复导出。
+                    if (applied > 0)
+                    {
+                        try { SettleChanges(pending); }
+                        catch (Exception ex) { FileLog.Warn("导出后收尾 journal 失败: " + ex.Message); }
+                    }
+
                     result.Message = "已导出新包 " + Path.GetFileName(targetArchive) + "（合并 " + applied + " 项改动）";
                     Report(FlushStage.Done, applied, applied, 0, 0, result.Message);
                     return result;

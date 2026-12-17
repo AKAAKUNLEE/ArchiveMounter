@@ -560,10 +560,18 @@ namespace ArchiveMounter.App
 
                 if (writable)
                 {
+                    // 只读格式（ISO/RAR）提示必须提前：否则用户到卸载时才被告知无法回写。
+                    var kind = ArchiveFormats.Detect(archivePath);
+                    bool inPlace = ArchiveFormats.CanUpdateInPlace(kind);
                     var confirm = MessageBox.Show(this,
-                        "可写模式下，任何修改都会在卸载时写回原压缩包（会先自动备份）。\n\n" +
+                        (inPlace
+                            ? "可写模式下，任何修改都会在卸载时写回原压缩包（会先自动备份）。\n\n"
+                            : "当前是" + ArchiveFormats.Describe(kind) + "，不支持原地回写。\n" +
+                              "改动会记录在本地改动区，卸载时可一键导出新包（.7z / .zip，原包保持不动）。\n" +
+                              "7-Zip 无法写出 ISO/RAR，所以导出格式会自动退化。\n\n") +
                         "建议先在只读模式下确认内容。是否继续以可写模式挂载？",
-                        "确认可写挂载", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+                        inPlace ? "确认可写挂载" : "只读格式 · 将导出新包",
+                        MessageBoxButton.OKCancel, MessageBoxImage.Warning);
                     if (confirm != MessageBoxResult.OK) return;
                 }
 
@@ -616,12 +624,18 @@ namespace ArchiveMounter.App
             try
             {
                 var result = await _mount.UnmountAsync();
-                if (result != null && !result.Success)
+                if (result != null && result.Exportable)
+                {
+                    // 格式不可原地写（ISO/RAR 等）：不是故障，直接给出可执行的补救路径。
+                    await OfferExportAsync(result);
+                }
+                else if (result != null && !result.Success)
                 {
                     MessageBox.Show(this,
                         "卸载完成，但回写未成功：\n" + result.Message +
                         "\n\n改动仍保留在本地改动区，下次打开可选择重试。",
                         "回写未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    _mount.ClosePendingSession();
                 }
                 else if (result != null && !result.NothingToDo)
                 {
@@ -641,6 +655,96 @@ namespace ArchiveMounter.App
                 ProgressPanel.Visibility = Visibility.Collapsed;
                 RefreshLibrary();
                 UpdateUiState();
+            }
+        }
+
+        /// <summary>
+        /// 降级收尾：把改动导出成新包。用户拒绝时改动仍留在改动区，
+        /// 下次打开该归档会出现「发现历史改动」提示，可再次导出或丢弃。
+        /// </summary>
+        private async Task OfferExportAsync(FlushResult result)
+        {
+            string suggested = result.SuggestedExportPath;
+            if (string.IsNullOrEmpty(suggested) && _mount.PendingSession != null)
+                suggested = _mount.PendingSession.Flush.SuggestExportPath();
+
+            var answer = MessageBox.Show(this,
+                "该归档不支持原地回写：\n" + result.Message +
+                "\n\n是否立即把改动导出为新包？\n建议落点：" + suggested +
+                "\n\n（选“否”则改动保留在改动区，下次打开可再导出或丢弃）",
+                "需要导出新包", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (answer != MessageBoxResult.Yes)
+            {
+                AppendLog("已保留改动在改动区: " + result.Message);
+                _mount.ClosePendingSession();
+                return;
+            }
+
+            // 默认扩展名以「目标格式实际可写出」为准：ISO 可原样重建，RAR 只能退化为 .7z。
+            string suggestExt = _mount.PendingSession == null
+                ? System.IO.Path.GetExtension(suggested)
+                : _mount.PendingSession.Flush.SuggestedExportExtension;
+            string dir0 = System.IO.Path.GetDirectoryName(suggested);
+            string name0 = System.IO.Path.GetFileNameWithoutExtension(suggested);
+            if (string.IsNullOrEmpty(name0)) name0 = "export";
+            if (string.IsNullOrEmpty(dir0)) dir0 = null;
+
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出改动为新包",
+                Filter = BuildExportFilter(suggestExt),
+                DefaultExt = suggestExt,
+                AddExtension = true,
+                FileName = name0 + suggestExt,
+                InitialDirectory = dir0,
+                OverwritePrompt = true
+            };
+            if (dlg.ShowDialog(this) != true)
+            {
+                _mount.ClosePendingSession();
+                return;
+            }
+
+            try
+            {
+                ProgressPanel.Visibility = Visibility.Visible;
+                AppendLog("正在导出新包: " + dlg.FileName);
+                var r = await _mount.ExportPendingAsync(dlg.FileName);
+                if (r != null && r.Success)
+                {
+                    AppendLog(r.Message);
+                    MessageBox.Show(this, r.Message, "导出完成", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                {
+                    AppendLog("导出失败: " + (r == null ? "未知" : r.Message));
+                    MessageBox.Show(this, "导出失败:\n" + (r == null ? "未知" : r.Message),
+                        "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("导出异常: " + ex.Message);
+            }
+            finally
+            {
+                ProgressPanel.Visibility = Visibility.Collapsed;
+                RefreshLibrary();
+                UpdateUiState();
+            }
+        }
+
+        /// <summary>
+        /// 导出过滤器只列 7-Zip 真能写出的格式。ISO/RAR 一律退化为 7z：
+        /// 随包 7-Zip 对 Iso/Udf 无写入器（`a -tiso` 报「尚未实现」），
+        /// 留 .iso 选项只会让用户拿到一个打不开的假镜像。
+        /// </summary>
+        private static string BuildExportFilter(string ext)
+        {
+            switch ((ext ?? string.Empty).ToLowerInvariant())
+            {
+                case ".zip": return "Zip 压缩包|*.zip|7z 压缩包|*.7z";
+                default: return "7z 压缩包|*.7z|Zip 压缩包|*.zip";
             }
         }
 
@@ -744,7 +848,12 @@ namespace ArchiveMounter.App
                 return;
             }
 
-            var win = new ChangesWindow { Owner = this };
+            var win = new ChangesWindow
+            {
+                Owner = this,
+                ExportExtension = session.Flush.SuggestedExportExtension,
+                ExportBaseName = System.IO.Path.GetFileNameWithoutExtension(session.ArchivePath) + "-已改动"
+            };
             win.Bind(Path.GetFileName(session.ArchivePath) + " · 待回写 " + count + " 项 · " + PathUtil.FormatSize(bytes),
                 records, canExport: true, canDiscard: session.Writable);
             bool? r = win.ShowDialog();
@@ -766,6 +875,7 @@ namespace ArchiveMounter.App
                     AppendLog(res.Success
                         ? "导出完成: " + win.ExportTarget
                         : "导出失败: " + res.Message);
+                    if (res.Success) UpdateStats();
                 }
                 catch (Exception ex) { AppendLog("导出异常: " + ex.Message); }
             }
