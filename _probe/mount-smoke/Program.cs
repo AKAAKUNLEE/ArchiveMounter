@@ -420,24 +420,27 @@ namespace ArchiveMounter.Smoke
             // ---------- 12.5 只读格式降级：识别 + 导出新包 ----------
             Console.WriteLine("[12.5] 只读容器降级导出");
             // 7-Zip 26.06 的 Iso/Udf 只有读取 handler（`a -tiso`/`a -tudf` 均报「尚未实现」），
-            // 测试无法用 7z 现造 ISO。这里用只读 zip 样本验证同一套降级/导出管线，
-            // 并直接断言 ISO/RAR 的格式能力判定（不依赖样本文件）。
+            // 测试无法用 7z 现造 ISO。这里把只读样本命名为 .rar（内容仍是 zip，7z 能读），
+            // 从而走「格式不可原地写 → 拒绝回写 → 导出新包」的真实降级分支。
             Check(ArchiveFormats.Detect("fake.iso") == ArchiveFormatKind.Iso, "ISO 扩展名识别",
                 ArchiveFormats.Detect("fake.iso").ToString());
+            Check(ArchiveFormats.Detect("fake.rar") == ArchiveFormatKind.Rar, "RAR 扩展名识别",
+                ArchiveFormats.Detect("fake.rar").ToString());
             Check(!ArchiveFormats.CanUpdateInPlace(ArchiveFormatKind.Iso), "ISO 判定不可原地回写");
             Check(!ArchiveFormats.CanUpdateInPlace(ArchiveFormatKind.Rar), "RAR 判定不可原地回写");
 
-            string roZip = Path.Combine(root, "readonly.zip");
+            string roZip = Path.Combine(root, "readonly.rar");
             File.Copy(rwZip, roZip, true);
             var sRo = await SessionManager.OpenAsync(roZip, dataRoot, sessionsDir, engine, settings, OpenChoice.LoadWithChanges);
-            Check(sRo.Flush.CanWriteBack(out string roReason) || !string.IsNullOrEmpty(roReason),
-                "只读会话能力查询有结论", roReason ?? "(可写)");
-            Check(sRo.Flush.SuggestedExportExtension == ".zip", "zip 导出建议沿用 .zip",
+            string roReason;
+            Check(!sRo.Flush.CanWriteBack(out roReason) && !string.IsNullOrEmpty(roReason),
+                "只读容器会话判定不可原地回写", roReason ?? "(可写)");
+            Check(sRo.Flush.SuggestedExportExtension == ".7z", "只读容器导出降级为 .7z",
                 sRo.Flush.SuggestedExportExtension);
             string suggested = sRo.Flush.SuggestExportPath();
-            Check(suggested.EndsWith("-已改动.zip", StringComparison.OrdinalIgnoreCase) &&
+            Check(suggested.EndsWith("-已改动.7z", StringComparison.OrdinalIgnoreCase) &&
                   Path.GetDirectoryName(suggested) == Path.GetDirectoryName(roZip),
-                "导出建议路径为同目录 -已改动.zip", suggested);
+                "导出建议路径为同目录 -已改动.7z", suggested);
 
             sRo.FileSystem.Writable = true;
             sRo.FileSystem.WriteAllBytes("docs\\exp-new.txt", Encoding.UTF8.GetBytes("exp-new"));
@@ -449,7 +452,15 @@ namespace ArchiveMounter.Smoke
             Check(!sRo.FileSystem.Exists(victim), "删除标记在只读样本中生效");
             sRo.FileSystem.Writable = false;
 
-            string expOut = Path.Combine(root, "exported.zip");
+            // 只读容器上的回写尝试必须先降级而不是私自改写原包。
+            var degFlush = await sRo.Flush.FlushAsync();
+            Check(degFlush != null && !degFlush.Success && degFlush.Degraded && degFlush.Exportable,
+                "只读容器回写降级并保留改动", degFlush == null ? "无结果" : degFlush.Message);
+            Check(!string.IsNullOrEmpty(degFlush.SuggestedExportPath) &&
+                  degFlush.SuggestedExportPath.EndsWith(".7z", StringComparison.OrdinalIgnoreCase),
+                "降级结果给出 .7z 导出建议", degFlush.SuggestedExportPath);
+
+            string expOut = Path.Combine(root, "exported.7z");
             // 显式要求导出为不可写格式必须被拒绝，不能产出假包。
             var badExp = await sRo.Flush.ExportAsync(Path.Combine(root, "exported-bad.iso"));
             Check(badExp != null && !badExp.Success, "拒绝导出为 7z 不可写格式",
