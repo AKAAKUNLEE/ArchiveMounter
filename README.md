@@ -265,7 +265,7 @@ git config core.hooksPath .githooks
 | 组件 | 版本 | 许可 |
 |---|---|---|
 | [7-Zip](https://www.7-zip.org/) | 26.06 | GNU LGPL + unRAR restriction（见 `tools/7zip/7-Zip-License.txt`） |
-| [SharpCompress](https://github.com/adamhathcock/sharpcompress) | 0.38.0 | MIT |
+| [SharpCompress](https://github.com/adamhathcock/sharpcompress) | 0.48.0 | MIT |
 | [DokanNet](https://github.com/dokan-dev/dokan-dotnet) | 2.3.0.3 | MIT |
 | [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) | 8.3.2 | MIT |
 | [ZstdSharp](https://github.com/oleg-st/ZstdSharp) | 随 SharpCompress | MIT |

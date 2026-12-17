@@ -334,7 +334,7 @@ namespace ArchiveMounter.Core.Archive
                 // 7z 在 SharpCompress 中是 Seekable 归档，用 ArchiveFactory 才能枚举成员
                 if (LooksLikeSevenZip(archivePath))
                 {
-                    using (var arc = global::SharpCompress.Archives.ArchiveFactory.Open(stream,
+                    using (var arc = global::SharpCompress.Archives.ArchiveFactory.OpenArchive(stream,
                         new global::SharpCompress.Readers.ReaderOptions { Password = password, LeaveStreamOpen = false }))
                     {
                         foreach (var e in arc.Entries)
@@ -363,7 +363,7 @@ namespace ArchiveMounter.Core.Archive
                     return list;
                 }
 
-                using (var reader = global::SharpCompress.Readers.ReaderFactory.Open(stream,
+                using (var reader = global::SharpCompress.Readers.ReaderFactory.OpenReader(stream,
                     new global::SharpCompress.Readers.ReaderOptions { Password = password, LeaveStreamOpen = false }))
                 {
                     // GZip/BZip2/XZ 等单条流格式不会给出 Key，需自行命名

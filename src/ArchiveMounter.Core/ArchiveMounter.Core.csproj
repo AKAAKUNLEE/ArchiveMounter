@@ -15,7 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="SharpCompress" Version="0.38.0" />
+    <PackageReference Include="SharpCompress" Version="0.48.0" />
     <PackageReference Include="DokanNet" Version="2.3.0.3" />
   </ItemGroup>
 

@@ -193,8 +193,8 @@ namespace ArchiveMounter.Core.Archive
         private static void ExtractWithSharpCompress(string archivePath, ArchiveEntry entry, string password, string outFile)
         {
             using (var fs = File.OpenRead(archivePath))
-            using (var reader = global::SharpCompress.Readers.ReaderFactory.Open(fs,
-                new global::SharpCompress.Readers.ReaderOptions { Password = password }))
+            using (var reader = global::SharpCompress.Readers.ReaderFactory.OpenReader(fs,
+                new global::SharpCompress.Readers.ReaderOptions { Password = password, LeaveStreamOpen = false }))
             {
                 while (reader.MoveToNextEntry())
                 {

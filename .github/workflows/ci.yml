@@ -72,6 +72,16 @@ jobs:
             Write-Host '所有提交信息符合 Conventional Commits 规范。'
           }
 
+      - name: 依赖漏洞检查
+        shell: pwsh
+        run: |
+          # -warnaserror 会把 NuGet 安全公告（NU190x）升级为错误，此处提前给出可读结论
+          $report = dotnet list ArchiveMounter.slnx package --vulnerable --include-transitive 2>&1 | Out-String
+          Write-Host $report
+          if ($report -match 'NU19\d\d|has the following vulnerable packages') {
+            Write-Error '存在已知漏洞的依赖包，请升级后重试（参见上方清单）'
+          }
+
       - name: 版本一致性检查
         shell: pwsh
         run: |
