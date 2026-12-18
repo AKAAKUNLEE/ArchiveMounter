@@ -74,13 +74,56 @@ $Version = $Version.TrimStart('v', 'V')
 $ArtifactBase = "ArchiveMounter-$Version"
 
 $Work = Join-Path $OutDir "_work\$Rid"
+$TempDir = [System.IO.Path]::GetTempPath()
 New-Item -ItemType Directory -Force -Path $OutDir, $Work | Out-Null
 
 function New-PortableName([string]$kind) { "$ArtifactBase-$kind-$OsName-$OsArch" }
 
+# ---------------------------------------------------------------- 发布缓存
+# 便携包与安装包的载荷完全相同 → 同一项目只 publish 一次，之后复制目录。
+# CI 冷缓存下每次 publish 都要还原依赖（实测每阶段十几分钟），少跑一遍就少等一遍。
+$script:PublishCache = @{}
+
+function ConvertTo-ArgLine([string[]]$Items) {
+    <# Start-Process -ArgumentList 收单个字符串，含空格的参数必须整体加引号；
+       末尾反斜杠（如 "D:\a b\bin\"）会把闭合引号转义掉，必须补一个反斜杠。 #>
+    return (($Items | ForEach-Object {
+        if ($_ -match '\s') {
+            $v = $_
+            if ($v.EndsWith('\') -and -not $v.EndsWith('\\')) { $v = $v + '\' }
+            '"' + $v + '"'
+        } else { $_ }
+    }) -join ' ')
+}
+
+function Get-CachedPublish([string]$Project, [string]$AmOS) {
+    <# 返回发布目录（缓存命中直接复用）；Out=该项目发布目录，App/Cli 供 Windows 双入口场景 #>
+    $key = "$Project|$AmOS"
+    if ($script:PublishCache.ContainsKey($key)) { return $script:PublishCache[$key] }
+
+    $name = [System.IO.Path]::GetFileNameWithoutExtension($Project)
+    $outDir = Join-Path $Work "publish\$name"
+    Invoke-Publish -Project $Project -Target $Rid -AmOS $AmOS -OutPath $outDir
+
+    $entry = [pscustomobject]@{ Out = $outDir; App = $null; Cli = $null }
+    if ($name -eq 'ArchiveMounter.App') {
+        $cliProject = 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj'
+        $cliKey = "$cliProject|$AmOS"
+        if (-not $script:PublishCache.ContainsKey($cliKey)) {
+            $cliDir = Join-Path $Work 'publish\ArchiveMounter.Cli'
+            Invoke-Publish -Project $cliProject -Target $Rid -AmOS $AmOS -OutPath $cliDir
+            $script:PublishCache[$cliKey] = [pscustomobject]@{ Out = $cliDir; App = $null; Cli = $cliDir }
+        }
+        $entry.App = $outDir
+        $entry.Cli = $script:PublishCache[$cliKey].Out
+    }
+    $script:PublishCache[$key] = $entry
+    return $entry
+}
+
 # ---------------------------------------------------------------- 构建
 function Invoke-Publish {
-    param([string]$Project, [string]$Target, [string]$AmOS, [string]$OutPath)
+    param([string]$Project, [string]$Target, [string]$AmOS, [string]$OutPath, [switch]$NoRestore, [string[]]$ExtraProps = @())
 
     if ($SkipBuild -and (Test-Path $OutPath)) {
         Write-Info "复用已有发布目录：$OutPath"
@@ -97,18 +140,20 @@ function Invoke-Publish {
         '--self-contained', 'true',
         '-p:PublishSingleFile=false',
         '-p:DebugType=none',
-        '-p:DebugSymbols=false',
-        '-o', $OutPath
+        '-p:DebugSymbols=false'
     )
+    if ($NoRestore) { $args += '--no-restore' }
+    $args += $ExtraProps
+    $args += @('-o', $OutPath)
     Write-Info "dotnet $($args -join ' ')"
     # Windows PowerShell 5.1 会把原生命令的 stdout 行当输出流返回，函数里必须吞掉，
     # 否则 $produced 数组会被这些行污染。stderr 也接住，只用于报错。
     # Linux/macOS 下 $env:TEMP 为空（只有 TMPDIR），直接 Join-Path 会得到 null 路径
-    $stdout = Join-Path ([System.IO.Path]::GetTempPath()) "am-publish-$PID.out"
-    $stderr = Join-Path ([System.IO.Path]::GetTempPath()) "am-publish-$PID.err"
+    $stdout = Join-Path $TempDir ("am-publish-{0}-{1}.out" -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6))
+    $stderr = Join-Path $TempDir ("am-publish-{0}-{1}.err" -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6))
     # Start-Process -ArgumentList 会把含空格的参数拆散（"D:\Portable Application\..."），
     # 必须传入手工加引号的单一命令行字符串。
-    $argLine = (($args | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+    $argLine = ConvertTo-ArgLine $args
     $proc = Start-Process -FilePath 'dotnet' -ArgumentList $argLine -NoNewWindow -Wait -PassThru `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     if ($proc.ExitCode -ne 0) {
@@ -223,9 +268,9 @@ function New-WindowsPortable {
     $stage = Join-Path $Work "$(New-PortableName 'portable').stage"
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     $appDir = Join-Path $stage 'app'
-    Invoke-Publish -Project 'src\ArchiveMounter.App\ArchiveMounter.App.csproj' -Target 'win-x64' -AmOS 'windows' -OutPath $appDir
-
-    Invoke-Publish -Project 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' -Target 'win-x64' -AmOS 'windows' -OutPath (Join-Path $stage 'cli')
+    $pub = Get-CachedPublish 'src\ArchiveMounter.App\ArchiveMounter.App.csproj' 'windows'
+    Copy-Item $pub.App $appDir -Recurse -Force
+    Copy-Item $pub.Cli (Join-Path $stage 'cli') -Recurse -Force
 
     Copy-Engine (Join-Path $stage 'tools\7zip') | Out-Null
     Copy-Item (Join-Path $PSScriptRoot 'launcher\windows\*') -Destination $stage -Force
@@ -247,8 +292,9 @@ function New-WindowsInstaller {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
     $payload = Join-Path $stage 'payload'
-    Invoke-Publish -Project 'src\ArchiveMounter.App\ArchiveMounter.App.csproj' -Target 'win-x64' -AmOS 'windows' -OutPath $payload
-    Invoke-Publish -Project 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' -Target 'win-x64' -AmOS 'windows' -OutPath (Join-Path $payload 'cli')
+    $pub = Get-CachedPublish 'src\ArchiveMounter.App\ArchiveMounter.App.csproj' 'windows'
+    Copy-Item $pub.App $payload -Recurse -Force
+    Copy-Item $pub.Cli (Join-Path $payload 'cli') -Recurse -Force
     Copy-Engine (Join-Path $payload 'tools\7zip') | Out-Null
     Write-Readme (Join-Path $payload 'README.txt') '安装版'
     Copy-Item (Join-Path $RepoRoot 'LICENSE') (Join-Path $payload 'LICENSE.txt') -Force
@@ -319,7 +365,8 @@ function New-UnixPortable {
     $stage = Join-Path $Work "$(New-PortableName 'portable').stage"
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     $cliDir = Join-Path $stage 'cli'
-    Invoke-Publish -Project 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' -Target $Rid -AmOS $AmTargetOS -OutPath $cliDir
+    $pub = Get-CachedPublish 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' $AmTargetOS
+    Copy-Item $pub.Out $cliDir -Recurse -Force
 
     $engineDir = Join-Path $stage 'tools\7zip'
     Copy-Engine $engineDir | Out-Null
@@ -346,7 +393,8 @@ function New-UnixInstaller {
     if ($OsName -eq 'linux') {
         $stage = Join-Path $Work "$name.stage"
         if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-        Invoke-Publish -Project 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' -Target $Rid -AmOS $AmTargetOS -OutPath (Join-Path $stage 'cli')
+        $pub = Get-CachedPublish 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' $AmTargetOS
+        Copy-Item $pub.Out (Join-Path $stage 'cli') -Recurse -Force
         Copy-Engine (Join-Path $stage 'tools\7zip') | Out-Null
         Copy-Item (Join-Path $PSScriptRoot 'launcher\unix\*') -Destination $stage -Force
         Copy-Item (Join-Path $PSScriptRoot 'installer\linux\*') -Destination $stage -Force
@@ -381,7 +429,8 @@ function New-UnixInstaller {
     $stage = Join-Path $Work "$name.stage"
     $root = Join-Path $stage 'root\usr\local\lib\ArchiveMounter'
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-    Invoke-Publish -Project 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' -Target $Rid -AmOS $AmTargetOS -OutPath (Join-Path $root 'cli')
+    $pub = Get-CachedPublish 'src\ArchiveMounter.Cli\ArchiveMounter.Cli.csproj' $AmTargetOS
+    Copy-Item $pub.Out (Join-Path $root 'cli') -Recurse -Force
     Copy-Engine (Join-Path $root 'tools\7zip') | Out-Null
     Copy-Item (Join-Path $PSScriptRoot 'launcher\unix\*') -Destination $root -Force
     Write-Readme (Join-Path $root 'README.txt') '安装版'

@@ -5,7 +5,7 @@
     "minor":  1,
     "patch":  0,
     "releaseEvery":  5,
-    "commitsSinceRelease":  1,
+    "commitsSinceRelease":  2,
     "lastReleaseTag":  "v1.1.0",
     "lastReleaseAt":  "2026-12-18T17:37:38"
 }
