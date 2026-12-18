@@ -1,0 +1,8 @@
+#!/bin/sh
+# ArchiveMounter pkg 安装前脚本：清理旧版本（保留数据目录）
+set -e
+LIB_DIR="/usr/local/lib/ArchiveMounter"
+if [ -d "$LIB_DIR" ]; then
+  rm -rf "$LIB_DIR"
+fi
+exit 0

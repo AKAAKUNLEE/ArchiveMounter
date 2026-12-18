@@ -1,0 +1,17 @@
+#!/bin/sh
+# ArchiveMounter pkg 安装后脚本：在 /usr/local/bin 下建立 am 命令
+set -e
+LIB_DIR="/usr/local/lib/ArchiveMounter"
+BIN_LINK="/usr/local/bin/am"
+
+chmod +x "$LIB_DIR/cli/am" 2>/dev/null || true
+[ -f "$LIB_DIR/tools/7zip/7zz" ] && chmod +x "$LIB_DIR/tools/7zip/7zz"
+
+mkdir -p /usr/local/bin
+ln -sf "$LIB_DIR/cli/am" "$BIN_LINK"
+
+# 解除隔离属性，避免 Gatekeeper 拦截 CLI
+xattr -dr com.apple.quarantine "$LIB_DIR" 2>/dev/null || true
+
+echo "ArchiveMounter 已安装：am -> $BIN_LINK"
+exit 0

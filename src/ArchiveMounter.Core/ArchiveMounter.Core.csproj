@@ -7,15 +7,33 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>ArchiveMounter.Core</RootNamespace>
     <AssemblyName>ArchiveMounter.Core</AssemblyName>
-    <!-- Dokan 仅为 Windows 实现；命令行可单独构建本类库，显式声明平台避免 CA1416 误报 -->
-    <SupportedOSPlatform>windows</SupportedOSPlatform>
     <InvariantGlobalization>false</InvariantGlobalization>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <Version>1.0.0</Version>
   </PropertyGroup>
 
+  <!--
+    平台语义（关键）：
+      · 索引 / 展开 / 回写 / 镜像工作区：纯托管，跨平台可用；
+      · Vfs\DokanArchiveOperations.cs + Vfs\DokanMounter.cs：Windows 盘符挂载（DokanNet 驱动），仅 Windows 目标。
+    平台判定见根目录 Directory.Build.props 的 AMWindowsTarget（由 AMTargetOS 派生，
+    tools\package.ps1 与 CI 交叉发布时会显式传 -p:AMTargetOS=linux|macos）。
+    DefaultItemExcludes 必须在默认通配项展开前生效，是剔除源文件的正规做法。
+  -->
+  <PropertyGroup Condition=" '$(AMWindowsTarget)' != 'true' ">
+    <DefaultItemExcludes>$(DefaultItemExcludes);Vfs\DokanArchiveOperations.cs;Vfs\DokanMounter.cs</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(AMWindowsTarget)' == 'true' ">
+    <SupportedOSPlatform>windows</SupportedOSPlatform>
+    <DefineConstants>$(DefineConstants);AM_DOKAN</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="SharpCompress" Version="0.48.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition=" '$(AMWindowsTarget)' == 'true' ">
     <PackageReference Include="DokanNet" Version="2.3.0.3" />
   </ItemGroup>
 

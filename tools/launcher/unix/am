@@ -1,0 +1,13 @@
+#!/bin/sh
+# ArchiveMounter 命令行入口：优先使用包内 7-Zip（tools/7zip/7zz），数据目录放在包内 data/（便携）
+ROOT=$(cd "$(dirname "$0")" && pwd)
+ENGINE="$ROOT/tools/7zip/7zz"
+if [ -x "$ENGINE" ] && [ -z "${AM_7Z:-}" ]; then
+  AM_7Z="$ENGINE"
+  export AM_7Z
+fi
+if [ -z "${AM_DATA_DIR:-}" ]; then
+  AM_DATA_DIR="$ROOT/data"
+  export AM_DATA_DIR
+fi
+exec "$ROOT/cli/am" "$@"

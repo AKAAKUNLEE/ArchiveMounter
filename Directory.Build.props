@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+    全局平台判定（所有子工程可见）：
+      AMTargetOS 只允许 windows | linux | macos。
+      未显式指定时按宿主平台推断（本机开发默认）。
+      交叉发布时必须显式传 -p:AMTargetOS=linux（tools\package.ps1 与 CI 会传），
+      因为 RuntimeIdentifier / IsOSPlatform 在工程评估阶段均不可靠：
+        · IsOSPlatform 在 Windows 主机上恒为 true；
+        · RuntimeIdentifier 在 -getProperty/并发评估下可能尚未落到全局属性。
+    AMWindowsTarget：是否编译 Windows 专有代码（Dokan 挂载）。
+  -->
+  <PropertyGroup>
+    <AMTargetOS Condition=" '$(AMTargetOS)' == '' and $([MSBuild]::IsOSPlatform('Windows')) ">windows</AMTargetOS>
+    <AMTargetOS Condition=" '$(AMTargetOS)' == '' and $([MSBuild]::IsOSPlatform('Linux')) ">linux</AMTargetOS>
+    <AMTargetOS Condition=" '$(AMTargetOS)' == '' and $([MSBuild]::IsOSPlatform('OSX')) ">macos</AMTargetOS>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <AMWindowsTarget>false</AMWindowsTarget>
+    <AMWindowsTarget Condition=" '$(AMTargetOS)' == 'windows' ">true</AMWindowsTarget>
+  </PropertyGroup>
+
+</Project>

@@ -3,6 +3,7 @@
   <Folder Name="/src/">
     <Project Path="src/ArchiveMounter.Core/ArchiveMounter.Core.csproj" />
     <Project Path="src/ArchiveMounter.App/ArchiveMounter.App.csproj" />
+    <Project Path="src/ArchiveMounter.Cli/ArchiveMounter.Cli.csproj" />
   </Folder>
 
   <Folder Name="/_probe/">

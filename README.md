@@ -70,9 +70,19 @@
 
 ### 用发布包（推荐）
 
-1. 到 [Releases](https://github.com/AKAAKUNLEE/ArchiveMounter/releases) 下载最新的 `ArchiveMounter-<版本>-win-x64.zip`
-2. 解压到任意可写目录（如 `D:\Apps\ArchiveMounter-Portable`）
-3. 双击 `ArchiveMounter.cmd` 启动
+每个平台都同时提供**安装分发包**与**便携分发包**两种，功能一致，按习惯任选：
+
+| 平台 | 安装分发包 | 便携分发包 |
+|---|---|---|
+| Windows x64 | `ArchiveMounter-<版本>-installer-win-x64.exe` | `ArchiveMounter-<版本>-portable-win-x64.zip` |
+| Linux x64 | `ArchiveMounter-<版本>-installer-linux-x64.run` | `ArchiveMounter-<版本>-portable-linux-x64.tar.gz` |
+| macOS arm64 / x64 | `ArchiveMounter-<版本>-installer-macos-<arch>.pkg` | `ArchiveMounter-<版本>-portable-macos-<arch>.tar.gz` |
+
+**Windows（便携）**：解压到任意可写目录（如 `D:\Apps\ArchiveMounter-Portable`），双击 `ArchiveMounter.cmd` 启动。
+
+**Windows（安装）**：双击 `.exe`，安装到 `%LOCALAPPDATA%\ArchiveMounter\App`（免管理员），自动创建开始菜单快捷方式与 `.zip/.7z/.rar/...` 文件关联；卸载走程序目录里的 `Uninstall-ArchiveMounter.ps1`。
+
+**Linux / macOS**：便携包解压后运行 `./am`（内置 7-Zip `7zz`）；Linux 安装包 `sh *.run` 把 `am` 装到 `~/.local`，macOS 双击 `.pkg` 装到 `/usr/local/lib/ArchiveMounter`。
 
 > 首次挂载需要安装 **Dokan 驱动**（见 [环境要求](#环境要求)）；只浏览、解包不需要驱动。
 
@@ -175,11 +185,14 @@ ArchiveMounter/
 │   ├── ArchiveMounter.Core/       核心库：ArchiveIndex / Spool / Overlay / FlushCoordinator / VFS / Dokan 适配
 │   └── ArchiveMounter.App/        WPF 界面、托盘、归档库、设置、备份
 ├── tools/
-│   ├── 7zip/                      随包 7-Zip 引擎（7z.exe + 7z.dll + license）
+│   ├── 7zip/                      随包 7-Zip 引擎（7z.exe + 7z.dll + 7z.sfx + license）
+│   ├── launcher/                  启动器模板（windows: .cmd/.vbs / unix: am + install.sh）
+│   ├── installer/                 安装脚本模板（windows PS1 / linux shell header / macos pkg scripts）
+│   ├── package.ps1                打包主控：一键产出各平台安装包 + 便携包 + SHA256
 │   └── version.ps1                版本管理：提交推送 / 自动发版 / 生成 CHANGELOG
-├── _probe/                        冒烟测试工程（mount-smoke / app-smoke / mount-live）
+├── _probe/                        冒烟测试工程（mount-smoke / app-smoke / mount-live / verify-dist）
 ├── .githooks/                     Git 钩子（提交规范校验、自动推送、产物拦截）
-├── .github/workflows/             CI（编译 + 冒烟）与 Release（打包便携 zip）
+├── .github/workflows/             CI（编译 + 冒烟）与 Release（四平台 × 安装包 + 便携包）
 ├── version.json                   版本真源（major/minor/patch + 发版计数）
 ├── CHANGELOG.md                   自动生成的变更日志
 └── ArchiveMounter.slnx
@@ -207,6 +220,24 @@ dotnet run --project _probe/app-smoke   -c Release   # 应用层：库 / 设置 
 ```
 
 冒烟测试**不需要 Dokan 驱动**，可在任意 Windows 上跑；`_probe/mount-live` 才是需要驱动的真实挂载验证。
+
+打包分发包（每次发版必跑两种 kind）：
+
+```powershell
+# Windows：安装包（.exe 自解压）+ 便携包（.zip）
+.\tools\package.ps1 -Rid win-x64 -Kind all
+
+# Linux：安装包（.run 自解压）+ 便携包（.tar.gz）
+.\tools\package.ps1 -Rid linux-x64 -Kind all
+
+# macOS：安装包（.pkg，需在 macOS 上）+ 便携包（.tar.gz）
+.\tools\package.ps1 -Rid osx-arm64 -Kind all
+
+# 分发包冒烟：解包 → 结构检查 → 临时目录静默安装 → CLI → 卸载 → 校验和
+powershell -NoProfile -ExecutionPolicy Bypass -File _probe\verify-dist.ps1
+```
+
+产物统一落在 `_dist\`，命名 `ArchiveMounter-<版本>-<installer|portable>-<os>-<arch>.<ext>`，并按 RID 生成 `SHA256SUMS-<rid>.txt`。
 
 ## 版本管理流程
 
@@ -248,7 +279,7 @@ git config core.hooksPath .githooks
 | 每 **5** 次改动自动发版 | `tools/version.ps1`（`version.json` 的 `releaseEvery`） |
 | 自动生成 CHANGELOG | `tools/version.ps1` → `CHANGELOG.md` |
 | PR / main 编译 + 冒烟 + 版本一致性 | `.github/workflows/ci.yml` |
-| 标签 `v*` → 打包便携 zip 并发 Release | `.github/workflows/release.yml` |
+| 标签 `v*` → 四平台 × (安装包 + 便携包) 发 Release | `.github/workflows/release.yml` |
 
 首次建仓到 GitHub：
 

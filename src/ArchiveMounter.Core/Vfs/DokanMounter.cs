@@ -1,3 +1,4 @@
+#if AM_DOKAN
 using System;
 using System.IO;
 using System.Collections.Generic;
@@ -143,3 +144,4 @@ namespace ArchiveMounter.Core.Vfs
         }
     }
 }
+#endif

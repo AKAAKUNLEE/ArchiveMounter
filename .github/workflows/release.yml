@@ -1,111 +1,195 @@
-﻿name: Release
+﻿name: release
 
+# 发版约定：任何 v* 标签都同时产出各平台的「安装分发包」与「便携分发包」。
+#   Windows x64 : installer(.exe) + portable(.zip)
+#   Linux   x64 : installer(.run) + portable(.tar.gz)
+#   macOS   x64 / arm64 : installer(.pkg) + portable(.tar.gz)
 on:
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
-      tag:
-        description: '要发布的标签（如 v1.0.1）'
-        required: false
+      version:
+        description: 版本号（不带 v，例如 1.0.0）
+        required: true
+      publish:
+        description: 是否创建 GitHub Release
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 env:
-  DOTNET_NOLOGO: true
-  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+  # 与仓库内 Windows 引擎（tools/7zip 26.06）保持同一版本线
+  SEVENZ_UNIX_PKG: '7z2600-linux-x64.tar.xz'
+  SEVENZ_MAC_PKG: '7z2600-mac.tar.xz'
 
 jobs:
-  release:
-    name: 打包并发布
-    runs-on: windows-latest
-
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          ref: ${{ github.event.inputs.tag || github.ref }}
-
-      - name: 解析版本
-        id: ver
-        shell: pwsh
+      - uses: actions/checkout@v4
+      - id: ver
+        shell: bash
         run: |
-          $v = (Get-Content version.json -Raw | ConvertFrom-Json)
-          $version = "$($v.major).$($v.minor).$($v.patch)"
-          Write-Host "版本：$version"
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            v="${{ inputs.version }}"
+          else
+            v="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "发版版本：$v"
 
-      - name: 安装 .NET SDK
-        uses: actions/setup-dotnet@v4
+  package:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            kind: all
+          - os: ubuntu-latest
+            rid: linux-x64
+            kind: all
+          - os: macos-14
+            rid: osx-arm64
+            kind: all
+          - os: macos-13
+            rid: osx-x64
+            kind: all
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
-      - name: 发布（win-x64 自包含）
-        run: >
-          dotnet publish src/ArchiveMounter.App/ArchiveMounter.App.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=false
-          -p:DebugType=none
-          -p:Version=${{ steps.ver.outputs.version }}
-          -o dist/app
-
-      - name: 组装便携包
-        shell: pwsh
+      # Linux/macOS 需要随包 7-Zip：从官方 7-zip.org 下载 7zz 到 tools/7zip/<rid>/
+      # 官方 mac 包 7zz 是通用二进制（arm64 + x86_64），两个 RID 共用同一份。
+      - name: 准备 7-Zip 引擎（Linux）
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
         run: |
-          $version = "${{ steps.ver.outputs.version }}"
-          $root = "dist/ArchiveMounter-Portable"
+          set -euo pipefail
+          mkdir -p "tools/7zip/${{ matrix.rid }}"
+          curl -fsSL -o /tmp/7z.tar.xz "https://www.7-zip.org/a/${SEVENZ_UNIX_PKG}"
+          tar -xJf /tmp/7z.tar.xz -C /tmp
+          cp /tmp/7zz "tools/7zip/${{ matrix.rid }}/7zz"
+          chmod +x "tools/7zip/${{ matrix.rid }}/7zz"
 
-          New-Item -ItemType Directory -Force -Path "$root/versions/$version" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/data/toolchains/7zip" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/data/temp" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/config" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/launcher" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/tools" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/updates" | Out-Null
-
-          Copy-Item "dist/app/*" "$root/versions/$version/" -Recurse -Force
-          Copy-Item "tools/7zip/*" "$root/data/toolchains/7zip/" -Recurse -Force
-
-          @{
-            version     = $version
-            releaseTag  = "v$version"
-            builtAt     = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')
-            commit      = "${{ github.sha }}"
-          } | ConvertTo-Json | Set-Content -Path "$root/current.json" -Encoding utf8
-
-          Copy-Item "CHANGELOG.md" "$root/CHANGELOG.md" -ErrorAction SilentlyContinue
-
-          # 压缩
-          Compress-Archive -Path "$root/*" -DestinationPath "dist/ArchiveMounter-$version-win-x64.zip" -Force
-          Write-Host "产物：dist/ArchiveMounter-$version-win-x64.zip"
-          Get-ChildItem dist | Format-Table Name, Length
-
-      - name: 提取变更日志
-        id: notes
-        shell: pwsh
+      - name: 准备 7-Zip 引擎（macOS）
+        if: startsWith(matrix.os, 'macos')
+        shell: bash
         run: |
-          $version = "${{ steps.ver.outputs.version }}"
-          $content = Get-Content CHANGELOG.md -Raw -Encoding utf8
-          $pattern = "(?ms)^## \[$([regex]::Escape($version))\].*?(?=^## \[|\z)"
-          $section = [regex]::Match($content, $pattern).Value.Trim()
-          if (-not $section) { $section = "发布 v$version" }
-          $section | Out-File -FilePath notes.md -Encoding utf8
-          Write-Host $section
+          set -euo pipefail
+          mkdir -p "tools/7zip/${{ matrix.rid }}"
+          curl -fsSL -o /tmp/7z.tar.xz "https://www.7-zip.org/a/${SEVENZ_MAC_PKG}"
+          tar -xJf /tmp/7z.tar.xz -C /tmp
+          cp /tmp/7zz "tools/7zip/${{ matrix.rid }}/7zz"
+          chmod +x "tools/7zip/${{ matrix.rid }}/7zz"
 
-      - name: 创建 GitHub Release
-        uses: softprops/action-gh-release@v2
+      # macOS 的 .pkg 需要 pkgbuild/productbuild，脚本内部会自动使用
+      - name: 打包（安装包 + 便携包）
+        shell: bash
+        run: pwsh -NoProfile -File tools/package.ps1 -Version "${{ needs.prepare.outputs.version }}" -Rid "${{ matrix.rid }}" -Kind "${{ matrix.kind }}"
+
+      - name: 校验产物（两种分发包都必须存在）
+        shell: bash
+        run: |
+          set -e
+          python3 - <<'PY'
+          import glob, sys
+          rid = "${{ matrix.rid }}"
+          os_name = "win" if rid.startswith("win") else ("linux" if rid.startswith("linux") else "macos")
+          portable = glob.glob(f"_dist/*portable-{os_name}-*")
+          installer = glob.glob(f"_dist/*installer-{os_name}-*")
+          if not portable: sys.exit(f"缺少便携分发包：{rid}")
+          if not installer: sys.exit(f"缺少安装分发包：{rid}")
+          print("portable:", portable)
+          print("installer:", installer)
+          PY
+
+      # 解包冒烟：各平台都跑，只校验本平台相关的那几段（Windows 段在非 Windows 上自动跳过）
+      - name: 分发包冒烟
+        shell: pwsh
+        run: ./_probe/verify-dist.ps1
+
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: ArchiveMounter v${{ steps.ver.outputs.version }}
-          body_path: notes.md
-          files: dist/ArchiveMounter-${{ steps.ver.outputs.version }}-win-x64.zip
+          name: dist-${{ matrix.rid }}
+          path: |
+            _dist/*.zip
+            _dist/*.tar.gz
+            _dist/*.exe
+            _dist/*.run
+            _dist/*.pkg
+            _dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, package]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: 合并校验和
+        shell: bash
+        run: |
+          cd dist
+          cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          ls -l
+
+      - name: 生成 Release 说明
+        shell: bash
+        run: |
+          cd dist
+          {
+            echo "ArchiveMounter ${{ needs.prepare.outputs.version }}"
+            echo
+            echo "每个平台同时提供「安装分发包」与「便携分发包」："
+            echo
+            echo "| 平台 | 安装分发包 | 便携分发包 |"
+            echo "| --- | --- | --- |"
+            echo "| Windows x64 | \`*-installer-win-x64.exe\` | \`*-portable-win-x64.zip\` |"
+            echo "| Linux x64 | \`*-installer-linux-x64.run\` | \`*-portable-linux-x64.tar.gz\` |"
+            echo "| macOS arm64 | \`*-installer-macos-arm64.pkg\` | \`*-portable-macos-arm64.tar.gz\` |"
+            echo "| macOS x64 | \`*-installer-macos-x64.pkg\` | \`*-portable-macos-x64.tar.gz\` |"
+            echo
+            echo "安装包：Windows 免管理员（写入 \`%LOCALAPPDATA%\`）；Linux \`sh *.run\` 安装 \`am\`；macOS 双击 pkg。"
+            echo "便携包：解压即用，Windows 双击 \`ArchiveMounter.cmd\`，Linux/macOS 运行 \`./am\`。"
+            echo
+            echo "校验：\`sha256sum -c SHA256SUMS.txt\`"
+          } > notes.md
+          cat notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.prepare.outputs.version }}
+          name: ArchiveMounter ${{ needs.prepare.outputs.version }}
+          body_path: dist/notes.md
           draft: false
-          prerelease: false
-          generate_release_notes: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          prerelease: ${{ contains(needs.prepare.outputs.version, '-') }}
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.run
+            dist/*.pkg
+            dist/SHA256SUMS.txt

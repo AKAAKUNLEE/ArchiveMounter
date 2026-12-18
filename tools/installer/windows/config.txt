@@ -1,0 +1,6 @@
+;!@Install@!UTF-8!
+Title="ArchiveMounter 安装程序"
+BeginPrompt="安装 ArchiveMounter __AM_VERSION__（免管理员，安装到当前用户目录）？"
+RunProgram="cmd /c \"\"%~dp0ArchiveMounter-Setup.cmd\"\""
+GUIMode="2"
+;!@InstallEnd@!

@@ -5,7 +5,7 @@
     "minor":  0,
     "patch":  0,
     "releaseEvery":  5,
-    "commitsSinceRelease":  0,
+    "commitsSinceRelease":  1,
     "lastReleaseTag":  "",
     "lastReleaseAt":  ""
 }

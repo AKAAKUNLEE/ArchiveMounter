@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    跨平台命令行前端：与 WPF GUI 同一套 Core（索引 / 展开 / 镜像另存工作区），
+    用于 Linux / macOS 分发包，也供 Windows 便携包与脚本调用。
+    刻意不引用任何 Windows 专有包（DokanNet 只在 Windows 目标上由 Core 引入）。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>ArchiveMounter.Cli</RootNamespace>
+    <AssemblyName>am</AssemblyName>
+    <Version>1.0.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ArchiveMounter.Core\ArchiveMounter.Core.csproj" />
+  </ItemGroup>
+
+</Project>
