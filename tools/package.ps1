@@ -425,7 +425,7 @@ function New-UnixInstaller {
             $out.Flush()
         } finally { $out.Dispose() }
 
-        if (-not $IsWinHost) { & chmod 755 $run }
+        if (-not $IsWinHost) { & chmod 755 $run *> $null }
         Write-Ok "安装包：$run"
         return $run
     }
@@ -451,12 +451,13 @@ function New-UnixInstaller {
 
     $scripts = Join-Path $PSScriptRoot 'installer\macos\scripts'
     $component = Join-Path $stage 'component.pkg'
+    # 原生命令的 stdout 会被当成函数返回值混进 $produced，必须丢弃（CI 上曾因此炸在校验和步骤）
     & pkgbuild --root (Join-Path $stage 'root') --identifier 'io.archivemounter.app' --version $Version `
-        --scripts $scripts --install-location '/' $component
+        --scripts $scripts --install-location '/' $component *> $null
     if ($LASTEXITCODE -ne 0) { throw 'pkgbuild 失败' }
 
     $pkg = Join-Path $OutDir "$name.pkg"
-    & productbuild --package $component $pkg
+    & productbuild --package $component $pkg *> $null
     if ($LASTEXITCODE -ne 0) { throw 'productbuild 失败' }
     Write-Ok "安装包：$pkg"
     return $pkg
@@ -514,14 +515,14 @@ function Fix-TarMode {
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     try {
-        & tar -xzf $Archive -C $tmp
+        & tar -xzf $Archive -C $tmp *> $null
         if ($LASTEXITCODE -ne 0) { return }
         foreach ($rel in @('cli/am', 'am', 'tools/7zip/7zz', 'install.sh', 'uninstall.sh')) {
             $p = Join-Path $tmp "$RootName/$rel"
-            if (Test-Path $p) { & chmod 755 $p }
+            if (Test-Path $p) { & chmod 755 $p *> $null }
         }
         if (Test-Path $Archive) { Remove-Item $Archive -Force }
-        & tar -czf $Archive -C $tmp $RootName
+        & tar -czf $Archive -C $tmp $RootName *> $null
     } finally {
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -541,7 +542,8 @@ if ($IsWinRid) {
 }
 
 # 校验和清单（每个 RID 一份，发布时合并）
-$produced = @($produced | Where-Object { $_ })
+# 只认真正落盘的产物路径：原生命令输出混进 $produced 时不能让它把整条链路带崩。
+$produced = @($produced | Where-Object { $_ -is [string] -and $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
 if ($produced.Count -gt 0) {
     $sumFile = Join-Path $OutDir "SHA256SUMS-$Rid.txt"
     $lines = foreach ($f in $produced) {
