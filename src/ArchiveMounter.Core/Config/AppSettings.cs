@@ -28,6 +28,27 @@ namespace ArchiveMounter.Core.Config
         public bool BackupBeforeWriteBack { get; set; } = true;
         public int BackupKeepCount { get; set; } = 2;
 
+        // -------------------------------------------------------------- 镜像仓库
+        //
+        // “不降级镜像”策略：只读镜像（ISO/UDF/IMG/DMG/VHD…）在首次改动时自动另存为<b>同名</b>
+        // 可读可写容器（zip/7z），后续改动直接写进容器；镜像本身永不改名、永不被覆盖。
+
+        /// <summary>是否启用镜像另存工作区（关闭后镜像仍只能“改动 + 导出”）。</summary>
+        public bool MirrorEnabled { get; set; } = true;
+
+        /// <summary>镜像工作区档位数上限（1~3，默认 3）。</summary>
+        public int MirrorKeepCount { get; set; } = 3;
+
+        /// <summary>工作区容器格式：.zip（Windows 可直接打开）或 .7z（更小）。</summary>
+        public string MirrorFormat { get; set; } = ".zip";
+
+        /// <summary>超过该大小（MB）的镜像在挂载后<b>预先</b>转成可写容器，避免首写等待。</summary>
+        public int MirrorConvertThresholdMb { get; set; } = 256;
+
+        /// <summary>超过该大小（MB）的镜像不再复制成可写容器，改用只读视图（0 = 不限制）。</summary>
+        public int MirrorConvertLimitMb { get; set; } = 4096;
+
+
         public int SpoolCacheMb { get; set; } = 512;
         public bool UseDokan { get; set; } = true;
         public string LastMountDrive { get; set; } = string.Empty;

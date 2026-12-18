@@ -122,6 +122,9 @@ namespace ArchiveMounter.App
         public string OverlayDir { get; set; }
         public string SettingsFile { get; set; }
 
+        /// <summary>镜像另存工作区（同名 zip/7z 档位，最多 3 档）。</summary>
+        public string MirrorDir { get; set; }
+
         public static AppPaths Resolve()
         {
             string baseDir = AppContext.BaseDirectory;
@@ -141,6 +144,7 @@ namespace ArchiveMounter.App
                 SessionsDir = Path.Combine(data, "sessions"),
                 BackupsDir = Path.Combine(data, "backups"),
                 OverlayDir = Path.Combine(data, "overlay"),
+                MirrorDir = Path.Combine(data, "mirrors"),
                 SettingsFile = Path.Combine(data, "settings.json")
             };
         }

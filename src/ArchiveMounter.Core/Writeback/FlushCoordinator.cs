@@ -140,6 +140,23 @@ namespace ArchiveMounter.Core.Writeback
         }
 
         /// <summary>
+        /// 重新承载：把回写目标从“只读镜像”切到它的可写视图（同名 zip/7z）。
+        /// <para>原镜像路径不会被写入，视图作为新的归档基础，之后所有回写都是普通的
+        /// `7z u` 增量（快且可反复）。切换后 <see cref="OriginalArchivePath"/> 记录源镜像。</para>
+        /// </summary>
+        public void Rehost(string writableViewPath, string originalImagePath)
+        {
+            if (string.IsNullOrWhiteSpace(writableViewPath)) throw new ArgumentNullException("writableViewPath");
+            ArchivePath = Path.GetFullPath(writableViewPath);
+            OriginalArchivePath = originalImagePath;
+            FileLog.Info("回写目标已切换到可写视图: " + ArchivePath + "（源镜像 " +
+                         (originalImagePath ?? "-") + " 保持只读）");
+        }
+
+        /// <summary>源镜像路径（经过 <see cref="Rehost"/> 后非空，仅用于提示与校验）。</summary>
+        public string OriginalArchivePath { get; private set; }
+
+        /// <summary>
         /// 不可原地写时给用户一个开箱可用的导出建议：沿用原扩展名（ISO→ISO、RAR→RAR），
         /// 仅对 7z/zip 之外且 7z 不能打包的格式退化到 7z。
         /// </summary>
@@ -169,6 +186,21 @@ namespace ArchiveMounter.Core.Writeback
                     case ArchiveFormatKind.Zip: return ".zip";
                     default: return ".7z";
                 }
+            }
+        }
+
+        /// <summary>
+        /// 若已重新承载到可写视图，导出镜像时应回到“源镜像”的父目录并使用同名扩展名。
+        /// 视图本身已可原地写，不再需要导出；此处仅为兼容历史调用。
+        /// </summary>
+        public string ExportBasePath
+        {
+            get
+            {
+                string src = OriginalArchivePath ?? ArchivePath;
+                string dir = Path.GetDirectoryName(src);
+                if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
+                return Path.Combine(dir, Path.GetFileNameWithoutExtension(src) + SuggestedExportExtension);
             }
         }
 

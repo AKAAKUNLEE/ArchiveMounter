@@ -56,6 +56,9 @@ namespace ArchiveMounter.App
             LogLevelCombo.Items.Add("Info");
             LogLevelCombo.Items.Add("Warn");
             LogLevelCombo.Items.Add("Error");
+
+            MirrorFormatCombo.Items.Add(".zip（资源管理器可直接打开）");
+            MirrorFormatCombo.Items.Add(".7z（体积更小）");
         }
 
         private void LoadValues()
@@ -87,6 +90,13 @@ namespace ArchiveMounter.App
             CacheBox.Text = _settings.SpoolCacheMb.ToString(CultureInfo.InvariantCulture);
             LogLevelCombo.SelectedIndex = (int)_settings.LogLevel;
             EngineText.Text = DescribeEngine();
+
+            MirrorEnabledCheck.IsChecked = _settings.MirrorEnabled;
+            MirrorKeepBox.Text = _settings.MirrorKeepCount.ToString(CultureInfo.InvariantCulture);
+            MirrorFormatCombo.SelectedIndex = string.Equals(_settings.MirrorFormat, ".7z", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            MirrorThresholdBox.Text = _settings.MirrorConvertThresholdMb.ToString(CultureInfo.InvariantCulture);
+            MirrorLimitBox.Text = _settings.MirrorConvertLimitMb.ToString(CultureInfo.InvariantCulture);
+            RefreshMirrorUsage();
 
             ReservedBox.Text = _settings.ReservedDrives ?? string.Empty;
             MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTray;
@@ -197,6 +207,31 @@ namespace ArchiveMounter.App
             _settings.LogLevel = (LogLevel)Math.Max(0, LogLevelCombo.SelectedIndex);
             FileLog.SetLevel(_settings.LogLevel);
 
+            // 镜像另存工作区
+            int mirrorKeep;
+            if (!int.TryParse(MirrorKeepBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out mirrorKeep) ||
+                mirrorKeep < 1 || mirrorKeep > 3)
+            {
+                Warn("镜像保留档位必须是 1~3 的整数"); return;
+            }
+            int mirrorThreshold;
+            if (!int.TryParse(MirrorThresholdBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out mirrorThreshold) ||
+                mirrorThreshold < 0)
+            {
+                Warn("预转换阈值必须是非负整数（MB）"); return;
+            }
+            int mirrorLimit;
+            if (!int.TryParse(MirrorLimitBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out mirrorLimit) ||
+                mirrorLimit < 0)
+            {
+                Warn("转换上限必须是非负整数（MB，0 表示不限制）"); return;
+            }
+            _settings.MirrorEnabled = MirrorEnabledCheck.IsChecked == true;
+            _settings.MirrorKeepCount = mirrorKeep;
+            _settings.MirrorFormat = MirrorFormatCombo.SelectedIndex == 1 ? ".7z" : ".zip";
+            _settings.MirrorConvertThresholdMb = mirrorThreshold;
+            _settings.MirrorConvertLimitMb = mirrorLimit;
+
             // 保留盘符：逐项规范化，非法项丢弃并提示
             var reserved = new List<char>();
             foreach (var part in (ReservedBox.Text ?? string.Empty)
@@ -229,6 +264,29 @@ namespace ArchiveMounter.App
             _settings.Save();
 
             DialogResult = true;
+        }
+
+        private void RefreshMirrorUsage()
+        {
+            try
+            {
+                var store = MountService.GetMirrorStore(App.Paths, _settings);
+                if (store == null) { MirrorUsageText.Text = string.Empty; return; }
+                int n = store.Enumerate().Count;
+                MirrorUsageText.Text = n == 0
+                    ? "当前无镜像工作区（0 档）"
+                    : n + " 个镜像工作区，共占用 " + ArchiveMounter.Core.Archive.PathUtil.FormatSize(store.TotalBytes());
+            }
+            catch (Exception ex) { MirrorUsageText.Text = "读取工作区失败: " + ex.Message; }
+        }
+
+        private void OnManageMirrors(object sender, RoutedEventArgs e)
+        {
+            var store = MountService.GetMirrorStore(App.Paths, _settings);
+            if (store == null) return;
+            var w = new MirrorWindow(store) { Owner = this };
+            w.ShowDialog();
+            RefreshMirrorUsage();
         }
 
         private void Warn(string msg)

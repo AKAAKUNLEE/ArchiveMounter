@@ -250,6 +250,24 @@ overlay 改动 + 读出的原索引
 | 原盘 UEFI-only | 必须保留 `-eltorito-alt-boot -e <efi img> -no-emul-boot` 语义 |
 | 原盘无引导 | 导出不得凭空添加引导项 |
 
+### 4.3 已落地：镜像另存工作区（`Core\Mirror\MirrorStore.cs`）
+
+在 `IsoWriter`（§4.1）落地之前，先用**旁路容器**消除“每次改动都要导出新包”的降级体验，且不产生任何原文件副作用：
+
+| 环节 | 行为 |
+|---|---|
+| 目录布局 | `data\mirrors\<镜像基名>-<路径哈希10位>\v1.zip` + `mirror.tsv`（记录源路径、签名、视图名、是否只读视图） |
+| 触发 | 挂载只读镜像时；已有视图且源镜像未变则直接复用（`IsStale` 用 大小+mtime 签名判定） |
+| 大文件 | `≥ MirrorConvertThresholdMb`（默认 256）挂载即预转；`> MirrorConvertLimitMb`（默认 4096，0=不限）改生成只读视图，只写一个指针文件 |
+| 回写目标 | `FlushCoordinator.Rehost(viewPath, imagePath)`：归档基础切到视图，之后全部是普通 `7z u` 增量；`CanWriteBack` 由视图格式（zip/7z）决定，镜像本身继续返回 false |
+| 档位 | 每次重建产生 `v1`，旧档后移为 `v2/v3`，超出 `KeepGenerations`（默认 3）即淘汰 |
+| 归零 | 卸载且改动已全部落地时 `Retire()` 删全部档位与 `mirror.tsv`，工作区目录一并移除 |
+| 原文件 | **永不改名、永不覆盖**，因此不会出现 `.bak` 残留；RAR 等无可用视图的格式仍走“导出”兜底 |
+
+已命名的踩坑（务必保留）：转换产物必须先改名为 `staging-*.*` 再调用 `ShiftGenerations`，否则 `v*.*` 的轮转模式会把临时文件 `v1.xxxxxx.tmp` 当成档位搬走，导致 `File.Move` 找不到源文件。
+
+冒烟：`_probe\mount-smoke` 第 15 段（37 条断言）覆盖视图生成、原地写、档位轮转、过期判定、归零、只读视图与同名不同路径隔离；样本 ISO 由 `_probe\mount-smoke\IsoImages.cs` 按 ECMA-119 手工铺扇区生成（7-Zip 无 ISO 写入器，无法用 `a -tiso` 造样本）。
+
 ## 5. 回写与变更模型
 
 ### 5.1 规则（与现有实现一致，不改）

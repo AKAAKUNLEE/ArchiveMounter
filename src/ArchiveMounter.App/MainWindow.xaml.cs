@@ -560,18 +560,36 @@ namespace ArchiveMounter.App
 
                 if (writable)
                 {
-                    // 只读格式（ISO/RAR）提示必须提前：否则用户到卸载时才被告知无法回写。
+                    // 只读格式提示必须提前：否则用户到卸载时才被告知无法回写。
                     var kind = ArchiveFormats.Detect(archivePath);
                     bool inPlace = ArchiveFormats.CanUpdateInPlace(kind);
+                    bool mirror = (App.Settings == null || App.Settings.MirrorEnabled) &&
+                                  Core.Mirror.ArchiveImageSupport.IsImage(archivePath);
+                    string body;
+                    string caption;
+                    if (inPlace)
+                    {
+                        body = "可写模式下，任何修改都会在卸载时写回原压缩包（会先自动备份）。\n\n";
+                        caption = "确认可写挂载";
+                    }
+                    else if (mirror)
+                    {
+                        body = "当前是" + ArchiveFormats.Describe(kind) + "（只读镜像）。\n" +
+                               "挂载时会自动生成一个同名可写视图（data\\mirrors\\ 下的 .zip/.7z），\n" +
+                               "之后的修改直接增量写进该视图，可反复修改，不必每次导出。\n" +
+                               "源镜像永不被改写、也不会被改名。\n\n";
+                        caption = "镜像 · 另存同名可写视图";
+                    }
+                    else
+                    {
+                        body = "当前是" + ArchiveFormats.Describe(kind) + "，不支持原地回写。\n" +
+                               "改动会记录在本地改动区，卸载时可一键导出新包（.7z / .zip，原包保持不动）。\n" +
+                               "7-Zip 无法写出此格式，所以导出格式会自动退化。\n\n";
+                        caption = "只读格式 · 将导出新包";
+                    }
                     var confirm = MessageBox.Show(this,
-                        (inPlace
-                            ? "可写模式下，任何修改都会在卸载时写回原压缩包（会先自动备份）。\n\n"
-                            : "当前是" + ArchiveFormats.Describe(kind) + "，不支持原地回写。\n" +
-                              "改动会记录在本地改动区，卸载时可一键导出新包（.7z / .zip，原包保持不动）。\n" +
-                              "7-Zip 无法写出 ISO/RAR，所以导出格式会自动退化。\n\n") +
-                        "建议先在只读模式下确认内容。是否继续以可写模式挂载？",
-                        inPlace ? "确认可写挂载" : "只读格式 · 将导出新包",
-                        MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+                        body + "建议先在只读模式下确认内容。是否继续以可写模式挂载？",
+                        caption, MessageBoxButton.OKCancel, MessageBoxImage.Warning);
                     if (confirm != MessageBoxResult.OK) return;
                 }
 
@@ -623,10 +641,18 @@ namespace ArchiveMounter.App
             UnmountButton.IsEnabled = false;
             try
             {
+                bool mirrorView = _mount.UsingMirrorView;
+                string mirrorSource = _mount.MirrorImageSource;
                 var result = await _mount.UnmountAsync();
-                if (result != null && result.Exportable)
+                if (mirrorView && result != null && !result.Exportable && result.Success)
                 {
-                    // 格式不可原地写（ISO/RAR 等）：不是故障，直接给出可执行的补救路径。
+                    // 镜像已改为写在同名可写视图里：源镜像始终未被改动，这里只做提示。
+                    AppendLog("镜像改动已写入同名视图（源镜像未改动）: " +
+                              (mirrorSource == null ? "-" : System.IO.Path.GetFileName(mirrorSource)));
+                }
+                else if (result != null && result.Exportable)
+                {
+                    // 格式不可原地写（RAR 等）：不是故障，直接给出可执行的补救路径。
                     await OfferExportAsync(result);
                 }
                 else if (result != null && !result.Success)

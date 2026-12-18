@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ArchiveMounter.Core.Archive;
 using ArchiveMounter.Core.Config;
 using ArchiveMounter.Core.Logging;
+using ArchiveMounter.Core.Mirror;
 using ArchiveMounter.Core.Mount;
 using ArchiveMounter.Core.Vfs;
 using ArchiveMounter.Core.Writeback;
@@ -116,12 +117,39 @@ namespace ArchiveMounter.App.Services
             if (note != null) Report(note);
             if (letter == null) throw new InvalidOperationException("没有可用的空闲盘符（C-Z 已占满）");
 
-            Report("正在打开归档: " + Path.GetFileName(archivePath));
-            var session = await SessionManager.OpenAsync(archivePath, paths.DataDir, paths.SessionsDir,
+            // ---------- 镜像另存工作区 ----------
+            // 只读镜像（ISO/UDF/IMG/DMG/VHD…）先找到/生成同名的可写视图，
+            // 之后的挂载与回写都基于视图，原镜像字节永不改动。
+            string mountTarget = archivePath;
+            string imageSource = null;
+            bool autoWritable = false;
+            if (settings == null || settings.MirrorEnabled)
+            {
+                var store = GetMirrorStore(paths, settings);
+                _lastMirrorStore = store;
+                if (store != null && ArchiveImageSupport.IsImage(archivePath))
+                {
+                    mountTarget = await PrepareMirrorViewAsync(store, archivePath, engine, settings, paths).ConfigureAwait(true);
+                    if (!string.Equals(mountTarget, archivePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        imageSource = archivePath;
+                        autoWritable = true;
+                        Report("已切到同名可写视图: " + Path.GetFileName(mountTarget) + "（源镜像只读保留）");
+                    }
+                }
+            }
+
+            Report("正在打开归档: " + Path.GetFileName(mountTarget));
+            var session = await SessionManager.OpenAsync(mountTarget, paths.DataDir, paths.SessionsDir,
                 engine, settings, choice, password).ConfigureAwait(true);
 
+            MirrorImageSource = imageSource;
+            MirrorContainerKey = _lastMirrorStore == null || imageSource == null ? null : _lastMirrorStore.ContainerDir(imageSource);
+            if (imageSource != null && session.Flush != null)
+                session.Flush.Rehost(mountTarget, imageSource);
+
             // 只读保护默认生效；用户勾选“可写”才放开
-            if (writable) session.Writable = true;
+            if (writable || autoWritable) session.Writable = true;
 
             string mountPoint = letter.Value + ":";
             Operations = new DokanArchiveOperations(session.FileSystem);
@@ -165,10 +193,90 @@ namespace ArchiveMounter.App.Services
             string wbReason;
             CanWriteBack = session.Flush.CanWriteBack(out wbReason);
             WriteBackReason = wbReason;
-            if (!CanWriteBack) Report("该格式不支持原地回写，改动将通过「导出新包」落地: " + wbReason);
+            if (!CanWriteBack)
+            {
+                Report(imageSource != null
+                    ? "镜像已改用只读视图（超限未复制数据），改动仍需「导出新包」: " + wbReason
+                    : "该格式不支持原地回写，改动将通过「导出新包」落地: " + wbReason);
+            }
 
             if (settings != null && settings.AutoOpenOnMount) OpenInExplorer(letter.Value);
             return letter.Value;
+        }
+
+        /// <summary>当前挂载的源镜像路径（非镜像或未转换时为 null）。</summary>
+        public string MirrorImageSource { get; private set; }
+
+        /// <summary>镜像工作区目录（用于卸载归零）。</summary>
+        public string MirrorContainerKey { get; private set; }
+
+        /// <summary>本次挂载是否有镜像视图生效。</summary>
+        public bool UsingMirrorView { get { return MirrorImageSource != null; } }
+
+        /// <summary>创建的镜像工作区（由 UI 持有，独立于单个挂载会话）。</summary>
+        public static MirrorStore GetMirrorStore(AppPaths paths, AppSettings settings)
+        {
+            if (paths == null) return null;
+            string root = string.IsNullOrWhiteSpace(paths.MirrorDir)
+                ? Path.Combine(paths.DataDir, "mirrors")
+                : paths.MirrorDir;
+            var store = new MirrorStore(root);
+            if (settings != null)
+            {
+                store.KeepGenerations = Math.Max(1, Math.Min(3, settings.MirrorKeepCount));
+                store.PreferredFormat = string.Equals(settings.MirrorFormat, ".7z", StringComparison.OrdinalIgnoreCase)
+                    ? ".7z" : ".zip";
+                store.LargeFileThreshold = Math.Max(0, settings.MirrorConvertThresholdMb) * 1024L * 1024L;
+                store.ConvertSizeLimit = settings.MirrorConvertLimitMb <= 0
+                    ? 0
+                    : settings.MirrorConvertLimitMb * 1024L * 1024L;
+            }
+            return store;
+        }
+
+        /// <summary>
+        /// 取镜像的同名可写视图（没有则按需生成）。返回实际应挂载的路径：
+        /// <list type="bullet">
+        /// <item>已有视图且源镜像未变 → 直接用；</item>
+        /// <item>大文件（≥ 阈值）→ 首次挂载即预转，首写不必等；</item>
+        /// <item>超过转换上限 → 生成只读视图（不复制全量数据，改动走“导出”）；</item>
+        /// <item>小文件 → 本次仍挂原镜像，首次保存时再另存。</item>
+        /// </list>
+        /// </summary>
+        private async Task<string> PrepareMirrorViewAsync(MirrorStore store, string imagePath,
+            SevenZipEngine engine, AppSettings settings, AppPaths paths)
+        {
+            try
+            {
+                string existing = store.ViewPathFor(imagePath);
+                if (existing != null && !store.IsStale(imagePath))
+                {
+                    Report("命中已有同名视图: " + Path.GetFileName(existing));
+                    return existing;
+                }
+
+                var plan = store.Plan(imagePath);
+                bool readOnlyView = plan.ExceedsLimit;
+                bool needNow = readOnlyView || plan.WorthConverting;
+                if (!needNow) return imagePath;
+
+                Report(readOnlyView
+                    ? "镜像超限，生成只读视图（不复制数据）…"
+                    : "大镜像预转换（" + PathUtil.FormatSize(plan.SourceSize) + "）…");
+
+                var gen = await store.ConvertAsync(imagePath, engine, readOnlyView, CancellationToken.None,
+                    m => Report(m)).ConfigureAwait(true);
+                Report("视图就绪: " + Path.GetFileName(gen.Path) + " (" + PathUtil.FormatSize(gen.Size) + ")" +
+                       (readOnlyView ? " · 只读" : " · 可写"));
+                return gen.Path;
+            }
+            catch (Exception ex)
+            {
+                // 视图生成失败不能阻断挂载：退回原镜像，改动仍可通过“导出”落地。
+                FileLog.Warn("镜像视图生成失败，回退到原镜像: " + ex.Message);
+                Report("镜像视图生成失败，改以只读方式挂载原镜像: " + ex.Message);
+                return imagePath;
+            }
         }
 
         private void OnAutoFlushed(object sender, FlushResult r)
@@ -196,6 +304,15 @@ namespace ArchiveMounter.App.Services
             if (h == null) return;
             try { h(sender, p); } catch { }
         }
+
+        /// <summary>归零：内部无改动残留时删除该镜像的全部档位。</summary>
+        private int RetireMirrorIfSettled(string imagePath)
+        {
+            if (string.IsNullOrEmpty(imagePath) || _lastMirrorStore == null) return 0;
+            return _lastMirrorStore.Retire(imagePath);
+        }
+
+        private MirrorStore _lastMirrorStore;
 
         /// <summary>由 UI 定时器驱动自动回写判定。</summary>
         public void TickAutoFlush()
@@ -245,6 +362,8 @@ namespace ArchiveMounter.App.Services
                 Operations = null;
                 _mountTask = null;
                 _autoFlusher = null;
+                MirrorImageSource = null;
+                MirrorContainerKey = null;
                 var old = Interlocked.Exchange(ref _cts, null);
                 if (old != null) old.Dispose();
                 var h = Exited;
@@ -256,7 +375,19 @@ namespace ArchiveMounter.App.Services
             Session = null;
             LastUnmountResult = result;
             PendingSession = result == null || result.Success ? null : session;
+            bool settled = PendingSession == null;
             if (PendingSession == null) { try { session.Dispose(); } catch { } }
+
+            // 镜像工作区归零：改动已全部落地（或本来就无改动）的镜像不留任何副本。
+            if (settled && MirrorImageSource != null)
+            {
+                try
+                {
+                    int retired = RetireMirrorIfSettled(MirrorImageSource);
+                    if (retired > 0) Report("镜像工作区已归零（删除 " + retired + " 档，源镜像未被改动）");
+                }
+                catch (Exception ex) { FileLog.Warn("镜像工作区归零失败: " + ex.Message); }
+            }
 
             Report(result != null && result.Success
                 ? "已卸载 · " + (result.NothingToDo ? "无改动" : "回写 " + result.FlushedChanges + " 项")

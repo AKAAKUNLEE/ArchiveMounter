@@ -746,6 +746,122 @@ namespace ArchiveMounter.Smoke
                 }
             }
 
+            // ================= 15. 镜像另存工作区 =================
+            Console.WriteLine("[15] 镜像另存工作区");
+            {
+                string mirrorRoot = Path.Combine(root, "mirrors");
+                if (Directory.Exists(mirrorRoot)) Directory.Delete(mirrorRoot, true);
+                var ms = new ArchiveMounter.Core.Mirror.MirrorStore(mirrorRoot);
+                ms.KeepGenerations = 3;
+                ms.LargeFileThreshold = 0;       // 测试环境所有文件都视为“大文件”
+                ms.ConvertSizeLimit = 0;         // 不设上限
+
+                // 造一个最小但合法的 ISO：7z 无 ISO 写入器（a -tiso 报未实现），
+                // 因此按 ISO9660 结构手工铺扇区：16..19 建 PVD + 根目录记录 + 一个文件。
+                string isoDir = Path.Combine(root, "iso-src");
+                Directory.CreateDirectory(isoDir);
+                string isoPath = Path.Combine(root, "install.iso");
+                File.WriteAllText(Path.Combine(isoDir, "README.TXT"), "hello-from-image", Encoding.ASCII);
+                bool isoOk = IsoImages.CreateMinimal(isoPath, "AMTEST", "README.TXT;1", "hello-from-image");
+                Check(isoOk, "手工生成测试 ISO（PVD+目录记录）", isoOk ? new FileInfo(isoPath).Length + " 字节" : "失败");
+                var probeIso = await ArchiveIndex.LoadAsync(isoPath, engine).ConfigureAwait(false);
+                Check(probeIso.Kind == ArchiveFormatKind.Iso, "7z 识别为 ISO", probeIso.Kind.ToString());
+                Check(ArchiveMounter.Core.Mirror.ArchiveImageSupport.IsImage(isoPath), "ISO 识别为镜像");
+                Check(!ArchiveMounter.Core.Mirror.ArchiveImageSupport.IsImage(zipPath), "zip 不算镜像");
+
+                string isoHash = ArchiveFingerprint.PathHash(isoPath);
+                Check(isoHash.Length == 10, "路径哈希为 10 位", isoHash);
+
+                var plan = ms.Plan(isoPath);
+                Check(plan.ImageLike && plan.WorthConverting, "大镜像计划=预转换", plan.Reason);
+                Check(ms.GenerationCount(isoPath) == 0, "初始 0 档");
+
+                // 15.1 首次转换：生成同名 zip 视图，源镜像字节不变
+                byte[] isoBytes = File.ReadAllBytes(isoPath);
+                var g1 = await ms.ConvertAsync(isoPath, engine, false).ConfigureAwait(false);
+                Check(File.Exists(g1.Path), "视图 v1 生成", g1.Path);
+                Check(Path.GetFileNameWithoutExtension(g1.Path) == "v1", "视图文件名 v1.zip");
+                Check(Path.GetDirectoryName(g1.Path).EndsWith("-" + isoHash), "工作区目录含路径哈希",
+                    Path.GetDirectoryName(g1.Path));
+                Check(Path.GetFileName(Path.GetDirectoryName(g1.Path)).StartsWith("install-"), "工作区目录沿用镜像名");
+                Check(File.ReadAllBytes(isoPath).SequenceEqual(isoBytes), "源镜像字节未被改动");
+                Check(!File.Exists(isoPath + ".bak"), "未产生 .bak 改名副作用");
+
+                string view1 = ms.ViewPathFor(isoPath);
+                Check(view1 == g1.Path, "manifest 指向 v1", view1);
+                Check(!ms.IsStale(isoPath), "刚转换的视图非过期");
+
+                // 视图必须是真可写容器且内容完整
+                var idxView = await ArchiveIndex.LoadAsync(g1.Path, engine).ConfigureAwait(false);
+                Check(idxView.Kind == ArchiveFormatKind.Zip, "视图格式=ZIP", idxView.Kind.ToString());
+                Check(idxView.FileCount == 1, "视图条目数=1", idxView.FileCount + " | " +
+                      string.Join(",", idxView.Files.Select(f => f.InsidePath)));
+                Check(idxView.FindFile("README.TXT") != null, "视图含 README",
+                    string.Join(",", idxView.Files.Select(f => f.InsidePath)));
+                var tView = await engine.RunAsync("t " + SevenZipEngine.Q(g1.Path)).ConfigureAwait(false);
+                Check(tView.Success, "视图 7z t 校验通过", tView.Message);
+
+                // 视图可原地写（这是“不降级”的关键：从此改动直接落进同名容器）
+                string edited = Path.Combine(isoDir, "README.TXT");
+                File.WriteAllText(edited, "hello-from-view-v2", Encoding.ASCII);
+                var rw = await engine.RunAsync("u -y -bd " + SevenZipEngine.Q(g1.Path) + " " +
+                    SevenZipEngine.Q(edited)).ConfigureAwait(false);
+                Check(rw.Success, "视图支持 7z u 原地写", rw.Message);
+                var afterWrite = await ArchiveIndex.LoadAsync(g1.Path, engine).ConfigureAwait(false);
+                var entryAfter = afterWrite.FindFile("README.TXT");
+                Check(entryAfter != null && entryAfter.Size == 18, "原地写后视图条目尺寸更新",
+                    entryAfter == null ? "null" : entryAfter.Size.ToString());
+                Check(ArchiveFormats.CanUpdateInPlace(ArchiveFormatKind.Zip), "ZIP 具备原地回写能力");
+                Check(!ArchiveFormats.CanUpdateInPlace(ArchiveFormatKind.Iso), "ISO 不具备原地回写能力");
+
+                // 15.2 档位轮转：连续 5 次转换只保留 3 档
+                for (int i = 0; i < 4; i++)
+                    await ms.ConvertAsync(isoPath, engine, false).ConfigureAwait(false);
+                var gens = ms.ListGenerations(isoPath);
+                Check(gens.Count == 3, "连续 5 次转换仅保留 3 档", gens.Count + " 档");
+                Check(gens.Select(x => x.Slot).SequenceEqual(new[] { 1, 2, 3 }), "档号 v1/v2/v3",
+                    string.Join(",", gens.Select(x => "v" + x.Slot)));
+                Check(ms.TrimKeepValid(isoPath), "档位数不超过 KeepGenerations",
+                    ms.GenerationCount(isoPath) + "/" + ms.KeepGenerations);
+
+                // 15.3 源镜像被外部改动 → 视图过期
+                File.AppendAllText(isoPath, "x");
+                Check(ms.IsStale(isoPath), "源镜像变化后视图标记过期");
+
+                // 15.4 归零：删除全部档位与 manifest
+                int retired = ms.Retire(isoPath);
+                Check(retired >= 1, "归零删除档位", retired + " 档");
+                Check(ms.GenerationCount(isoPath) == 0, "归零后 0 档");
+                Check(ms.ViewPathFor(isoPath) == null, "归零后无视图");
+                Check(!Directory.Exists(ms.ContainerDir(isoPath)), "归零后工作区目录清除");
+
+                // 15.5 只读视图（超大镜像策略）：不复制数据，仅记录指向镜像本身
+                ms.ConvertSizeLimit = 1;   // 1 字节 → 任何镜像都超限
+                var planBig = ms.Plan(isoPath);
+                Check(planBig.ExceedsLimit && !planBig.WorthConverting, "超限镜像不预转换", planBig.Reason);
+                var gView = await ms.ConvertAsync(isoPath, engine, true).ConfigureAwait(false);
+                Check(File.Exists(gView.Path), "只读视图已建立");
+                Check(new FileInfo(gView.Path).Length < 4096, "只读视图不复制全量数据",
+                    new FileInfo(gView.Path).Length + " 字节");
+                var manView = ms.ReadManifestFor(isoPath);
+                Check(manView != null && manView.ReadOnlyView, "manifest 标记为只读视图");
+                ms.Retire(isoPath);
+                ms.ConvertSizeLimit = 0;
+
+                // 15.6 同一镜像不同路径 → 独立工作区（批量同名镜像不冲突）
+                string isoCopy = Path.Combine(root, "sub", "install.iso");
+                Directory.CreateDirectory(Path.GetDirectoryName(isoCopy));
+                File.Copy(isoPath, isoCopy, true);
+                Check(ms.ContainerDir(isoPath) != ms.ContainerDir(isoCopy), "同名不同路径工作区相互独立");
+                Check(ArchiveMounter.Core.Mirror.MirrorStore.SafeName(isoPath) == "install", "工作区名沿用镜像基名");
+
+                // 状态查询
+                try { Directory.Delete(isoDir, true); } catch { }
+                try { File.Delete(isoPath); } catch { }
+                try { File.Delete(isoCopy); } catch { }
+                try { Directory.Delete(mirrorRoot, true); } catch { }
+            }
+
             // 缓存统计
             Console.WriteLine("[13] 统计");
             Console.WriteLine("      spool 已用 " + PathUtil.FormatSize(spool.UsedBytes) + " / 上限 " + PathUtil.FormatSize(spool.MaxBytes));
