@@ -103,8 +103,9 @@ function Invoke-Publish {
     Write-Info "dotnet $($args -join ' ')"
     # Windows PowerShell 5.1 会把原生命令的 stdout 行当输出流返回，函数里必须吞掉，
     # 否则 $produced 数组会被这些行污染。stderr 也接住，只用于报错。
-    $stdout = Join-Path $env:TEMP "am-publish-$PID.out"
-    $stderr = Join-Path $env:TEMP "am-publish-$PID.err"
+    # Linux/macOS 下 $env:TEMP 为空（只有 TMPDIR），直接 Join-Path 会得到 null 路径
+    $stdout = Join-Path ([System.IO.Path]::GetTempPath()) "am-publish-$PID.out"
+    $stderr = Join-Path ([System.IO.Path]::GetTempPath()) "am-publish-$PID.err"
     # Start-Process -ArgumentList 会把含空格的参数拆散（"D:\Portable Application\..."），
     # 必须传入手工加引号的单一命令行字符串。
     $argLine = (($args | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
@@ -276,7 +277,7 @@ function New-WindowsInstaller {
     # 坑：7z.exe 会把含空格的路径从空格处截断（曾生成 D:\Portable.7z），
     # 而本仓库路径本身就带 "Portable Application"。因此在 %TEMP%（无空格）内完成全部操作，
     # 且命令行里只用相对路径，完成后把 setup.exe 拷回输出目录。
-    $tmpRoot = Join-Path $env:TEMP "am-sfx-$PID"
+    $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) "am-sfx-$PID"
     if (Test-Path $tmpRoot) { Remove-Item $tmpRoot -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
     $tmpStage = Join-Path $tmpRoot 'stage'
