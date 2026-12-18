@@ -59,13 +59,16 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             kind: all
-          - os: macos-14
-            rid: osx-arm64
-            kind: all
-          - os: macos-13
+          # macos-13 已被 GitHub 标记弃用，长期排队拿不到 runner；用 macos-15-intel 出 x64 包
+          - os: macos-15-intel
             rid: osx-x64
             kind: all
+          - os: macos-15
+            rid: osx-arm64
+            kind: all
     runs-on: ${{ matrix.os }}
+    # 打包在冷缓存 runner 上曾长时间无输出：给个上限，卡死时尽快失败而不是挂满 6 小时
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 

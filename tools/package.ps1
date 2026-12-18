@@ -50,10 +50,17 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot '_dist' }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 
-function Write-Head([string]$t) { Write-Host ''; Write-Host "=== $t ===" -ForegroundColor Cyan }
-function Write-Ok([string]$t) { Write-Host "  [OK]   $t" -ForegroundColor Green }
-function Write-Info([string]$t) { Write-Host "  [INFO] $t" -ForegroundColor Gray }
-function Write-Warn2([string]$t) { Write-Host "  [WARN] $t" -ForegroundColor Yellow }
+function Write-Head([string]$t) { Write-Log "=== $t ===" }
+function Write-Ok([string]$t) { Write-Log "  [OK]   $t" }
+function Write-Info([string]$t) { Write-Log "  [INFO] $t" }
+function Write-Warn2([string]$t) { Write-Log "  [WARN] $t" }
+
+function Write-Log([string]$t) {
+    <# 统一出口：带时间戳（CI 上用来定位哪一步慢），同时写主机与日志文件 #>
+    $line = '[{0}] {1}' -f (Get-Date).ToString('HH:mm:ss'), $t
+    Write-Host $line
+    if ($script:LogPath) { try { [System.IO.File]::AppendAllText($script:LogPath, $line + "`n", [System.Text.UTF8Encoding]::new($false)) } catch { } }
+}
 
 function Read-Utf8([string]$Path) {
     <# 读 UTF-8 文本并吞掉 BOM（Windows PowerShell 5.1 的 Get-Content 对无 BOM 中文会按 ANSI 解码） #>
@@ -76,6 +83,8 @@ $ArtifactBase = "ArchiveMounter-$Version"
 $Work = Join-Path $OutDir "_work\$Rid"
 $TempDir = [System.IO.Path]::GetTempPath()
 New-Item -ItemType Directory -Force -Path $OutDir, $Work | Out-Null
+$script:LogPath = Join-Path $Work 'package.log'
+Remove-Item $script:LogPath -Force -ErrorAction SilentlyContinue
 
 function New-PortableName([string]$kind) { "$ArtifactBase-$kind-$OsName-$OsArch" }
 
